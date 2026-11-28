@@ -142,7 +142,8 @@ package body Port_Tests is
            ("PORTAL_TEST_X11_LAYOUT", "us") = "fr"
          then "z"
          else "w");
-            procedure Expect_Key
+
+      procedure Expect_Key
         (Kind : Event_Kind; Code : Key);
 
       procedure Check_Modifiers
@@ -188,7 +189,11 @@ package body Port_Tests is
 
          AUnit.Assertions.Assert
            (Actual.Alt = Alt_On,
-            "Incorrect Alt modifier state");
+            "Incorrect Alt modifier state: expected " &
+            Boolean'Image (Alt_On) & ", received " &
+            Boolean'Image (Actual.Alt) & ", event " &
+            Event_Kind'Image (E.Kind) & ", key " &
+            Key'Image (E.Key));
       end Check_Modifiers;
 
       procedure Test_Modifier
@@ -399,7 +404,7 @@ package body Port_Tests is
 
       Finalize;
 
-      exception
+   exception
       when others =>
          --  Release any keys left held by a failed test.
          begin
@@ -677,6 +682,22 @@ package body Port_Tests is
          "Delayed native key event not received");
       AUnit.Assertions.Assert
         (Elapsed in 0.03 .. 1.5, "Delayed event did not arrive during wait");
+
+      --  Consume the release before terminating the test.
+      for I in 1 .. 50 loop
+         Wait (E, 20);
+
+         exit when E.Kind = Key_Up
+           and then E.Key = Key_F2
+           and then E.Window = W;
+      end loop;
+
+      AUnit.Assertions.Assert
+        (E.Kind = Key_Up
+         and then E.Key = Key_F2
+         and then E.Window = W,
+         "Delayed native key release not received");
+
       Destroy_Window (W);
       Finalize;
    exception
