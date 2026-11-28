@@ -192,6 +192,12 @@ jobs:
         env:
           PORTAL_TEST_SUITE: unit
         run: .\bin\test_runner.exe
+      
+      - name: Win32 integration tests
+        working-directory: tests
+        env:
+          PORTAL_TEST_SUITE: integration
+        run: .\bin\test_runner.exe
 
       - name: Build Showcase
         working-directory: showcase
