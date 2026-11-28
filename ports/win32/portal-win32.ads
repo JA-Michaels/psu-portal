@@ -201,4 +201,34 @@ private package Portal.Win32 is
    procedure Win_Sleep (Ms : DWORD)
      with Import, Convention => Stdcall, External_Name => "Sleep";
 
+   --  Native platform bindings used by Portal.Backend.
+
+   TME_LEAVE     : constant DWORD := 16#00000002#;
+
+   WM_SETCURSOR : constant UINT := 16#0020#;
+
+   HTCLIENT     : constant := 1;
+
+   type TRACK_MOUSE_EVENT is record
+      Size       : DWORD;
+      Flags      : DWORD;
+      Window     : HWND;
+      Hover_Time : DWORD;
+   end record
+     with Convention => C;
+
+   type Cursor_Point is record
+      X : long;
+      Y : long;
+   end record
+     with Convention => C_Pass_By_Copy;
+
+   function TrackMouseEvent (Info : access TRACK_MOUSE_EVENT) return BOOL
+     with Import, Convention => Stdcall, External_Name => "TrackMouseEvent";
+
+   function Native_Window_From_Point
+     (P : Cursor_Point) return HWND
+     with Import, Convention => Stdcall,
+          External_Name => "WindowFromPoint";
+
 end Portal.Win32;

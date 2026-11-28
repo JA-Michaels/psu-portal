@@ -36,17 +36,6 @@ package body Portal.Backend with SPARK_Mode => Off is
    end record;
 
    --  Prefix of the native XImage structure.
-   type XImage_Layout is record
-      Width, Height, Xoffset, Format : int;
-      Data : System.Address;
-
-      Byte_Order, Bitmap_Unit,
-        Bitmap_Bit_Order, Bitmap_Pad : int;
-
-      Depth, Bytes_Per_Line, Bits_Per_Pixel : int;
-
-      Red_Mask, Green_Mask, Blue_Mask : unsigned_long;
-   end record with Convention => C;
 
    Slots : array (Valid_Window_Id) of Window_Slot;
 

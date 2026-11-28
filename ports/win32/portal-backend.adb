@@ -56,25 +56,9 @@ package body Portal.Backend with SPARK_Mode => Off is
 
    Presentation_Data : Byte_Array_Access := null;
 
-   WM_MOUSELEAVE : constant UINT := 16#02A3#;
-   TME_LEAVE     : constant DWORD := 16#00000002#;
 
-   WM_SETCURSOR : constant UINT := 16#0020#;
-   HTCLIENT     : constant := 1;
 
-   type TRACK_MOUSE_EVENT is record
-      Size       : DWORD;
-      Flags      : DWORD;
-      Window     : HWND;
-      Hover_Time : DWORD;
-   end record
-     with Convention => C;
 
-   type Cursor_Point is record
-      X : long;
-      Y : long;
-   end record
-     with Convention => C_Pass_By_Copy;
 
    function To_Address (N : Integer) return System.Address is
      (System'To_Address (N));
@@ -94,15 +78,7 @@ package body Portal.Backend with SPARK_Mode => Off is
      with Convention => Stdcall;
    procedure Pump;
    procedure Reset_State;
-   function TrackMouseEvent (Info : access TRACK_MOUSE_EVENT) return BOOL
-     with Import, Convention => Stdcall, External_Name => "TrackMouseEvent";
-   function Native_Window_From_Point
-     (P : Cursor_Point) return HWND
-     with Import, Convention => Stdcall,
-          External_Name => "WindowFromPoint";
 
-   function Native_Get_Client_Rect (H : HWND; R : access Win_Rect) return BOOL
-     with Import, Convention => Stdcall, External_Name => "GetClientRect";
    function Mouse_Delta (Current, Previous : Pixels) return Pixels;
 
    procedure Apply_Cursor (Window : Window_Id);
@@ -408,7 +384,7 @@ package body Portal.Backend with SPARK_Mode => Off is
          return;
       end if;
 
-      if Native_Get_Client_Rect (H, R'Access) = 0 then
+      if GetClientRect (H, R'Access) = 0 then
          return;
       end if;
 
@@ -443,7 +419,7 @@ package body Portal.Backend with SPARK_Mode => Off is
             declare
                R : aliased Win_Rect;
             begin
-               if Native_Get_Client_Rect (H, R'Access) /= 0
+               if GetClientRect (H, R'Access) /= 0
                  and then R.Right > 0
                  and then R.Bottom > 0
                  and then R.Right <= long (Extent'Last)
