@@ -56,10 +56,6 @@ package body Portal.Backend with SPARK_Mode => Off is
 
    Presentation_Data : Byte_Array_Access := null;
 
-
-
-
-
    function To_Address (N : Integer) return System.Address is
      (System'To_Address (N));
    --  MAKEINTRESOURCE: a small integer smuggled through a pointer.
