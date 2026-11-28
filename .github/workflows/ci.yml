@@ -107,7 +107,15 @@ jobs:
         run: |
           timeout 60s xvfb-run -a \
             -s "-screen 0 1280x1024x24 -noreset" \
-            sh -ec 'setxkbmap -layout us && ./bin/test_runner'
+            sh -ec '
+              setxkbmap -layout us
+              xdotool version
+              if command -v xmodmap >/dev/null; then
+                xmodmap -pm
+                xmodmap -pke | grep -E "keycode + (37|50|64|68) "
+              fi
+              ./bin/test_runner
+            '
 
       - name: X11 integration tests (French keyboard)
         working-directory: tests

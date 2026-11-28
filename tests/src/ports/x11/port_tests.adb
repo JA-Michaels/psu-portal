@@ -216,8 +216,8 @@ package body Port_Tests is
            (Current_Modifiers,
             Shift_On, Ctrl_On, Alt_On);
 
-         --  Generate keyboard events while the modifier is held.
-         Run_X11_Command ("xdotool key F2");
+         --  Use the physical keycode to avoid keysym translation.
+         Run_X11_Command ("xdotool key 68");
 
          Expect_Key (Key_Down, Key_F2);
 
@@ -242,8 +242,8 @@ package body Port_Tests is
          Check_Modifiers
            (Current_Modifiers, False, False, False);
 
-         --  Subsequent events must not contain stale modifiers.
-         Run_X11_Command ("xdotool key F2");
+         --  Use the physical keycode to avoid keysym translation.
+         Run_X11_Command ("xdotool key 68");
 
          Expect_Key (Key_Down, Key_F2);
 
@@ -383,21 +383,21 @@ package body Port_Tests is
 
       --  Verify native Shift handling.
       Test_Modifier
-        ("Shift_L", Key_Left_Shift,
+        ("50", Key_Left_Shift,
          Shift_On => True,
          Ctrl_On  => False,
          Alt_On   => False);
 
       --  Verify native Ctrl handling.
       Test_Modifier
-        ("Control_L", Key_Left_Ctrl,
+        ("37", Key_Left_Ctrl,
          Shift_On => False,
          Ctrl_On  => True,
          Alt_On   => False);
 
       --  Verify native Alt handling.
       Test_Modifier
-        ("Alt_L", Key_Left_Alt,
+        ("64", Key_Left_Alt,
          Shift_On => False,
          Ctrl_On  => False,
          Alt_On   => True);
@@ -409,8 +409,7 @@ package body Port_Tests is
          --  Release any keys left held by a failed test.
          begin
             Run_X11_Command
-              ("xdotool keyup " & Input_Key &
-               " Shift_L Control_L Alt_L F2");
+               ("xdotool keyup " & Input_Key & " 50 37 64 68");
          exception
             when others =>
                null;
@@ -668,7 +667,7 @@ package body Port_Tests is
 
       --  Generate native input while the backend is waiting.
       Run_X11_Command
-        ("xdotool sleep 0.25 key F2 </dev/null >/dev/null 2>&1 &");
+         ("xdotool sleep 0.25 key 68 </dev/null >/dev/null 2>&1 &");
       Started := Clock;
       loop
          Wait (E, 1500);
