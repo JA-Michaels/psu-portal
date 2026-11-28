@@ -3,8 +3,13 @@ with "config/tests_config.gpr";
 
 project Tests is
 
-   for Source_Dirs use ("src", "src/base", "config/");
-   for Object_Dir use "obj/" & Tests_Config.Build_Profile;
+   type Port_Kind is ("null", "x11", "win32");
+   Port : Port_Kind := external ("PORTAL_PORT", "null");
+
+   for Source_Dirs use
+     ("src", "src/base", "src/common", "src/ports",
+      "src/ports/" & Port, "config/");
+   for Object_Dir use "obj/" & Port & "/" & Tests_Config.Build_Profile;
    for Create_Missing_Dirs use "True";
    for Exec_Dir use "bin";
    for Main use ("test_runner.adb");

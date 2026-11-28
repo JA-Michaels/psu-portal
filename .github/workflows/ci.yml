@@ -92,6 +92,12 @@ jobs:
         working-directory: tests
         run: alr -n build
 
+      - name: X11 unit tests
+        working-directory: tests
+        env:
+          PORTAL_TEST_SUITE: unit
+        run: ./bin/test_runner
+
       - name: X11 integration tests (US keyboard)
         working-directory: tests
         env:
