@@ -30,6 +30,9 @@ package body Port_Tests is
    procedure Test_X11_Delayed_Event
      (T : in out AUnit.Test_Cases.Test_Case'Class);
 
+   procedure Test_X11_Window_Close
+     (T : in out AUnit.Test_Cases.Test_Case'Class);
+
    procedure Run_X11_Command (Command : String) is
       use GNAT.OS_Lib;
 
@@ -139,6 +142,114 @@ package body Port_Tests is
            ("PORTAL_TEST_X11_LAYOUT", "us") = "fr"
          then "z"
          else "w");
+            procedure Expect_Key
+        (Kind : Event_Kind; Code : Key);
+
+      procedure Check_Modifiers
+        (Actual : Modifiers;
+         Shift_On, Ctrl_On, Alt_On : Boolean);
+
+      procedure Test_Modifier
+        (Native_Key : String;
+         Physical_Key : Key;
+         Shift_On, Ctrl_On, Alt_On : Boolean);
+
+      procedure Expect_Key
+        (Kind : Event_Kind; Code : Key)
+      is
+      begin
+         for I in 1 .. 50 loop
+            Wait (E, 20);
+
+            if E.Kind = Kind
+              and then E.Window = W2
+              and then E.Key = Code
+            then
+               return;
+            end if;
+         end loop;
+
+         AUnit.Assertions.Assert
+           (False, "Expected native keyboard event missing");
+      end Expect_Key;
+
+      procedure Check_Modifiers
+        (Actual : Modifiers;
+         Shift_On, Ctrl_On, Alt_On : Boolean)
+      is
+      begin
+         AUnit.Assertions.Assert
+           (Actual.Shift = Shift_On,
+            "Incorrect Shift modifier state");
+
+         AUnit.Assertions.Assert
+           (Actual.Ctrl = Ctrl_On,
+            "Incorrect Ctrl modifier state");
+
+         AUnit.Assertions.Assert
+           (Actual.Alt = Alt_On,
+            "Incorrect Alt modifier state");
+      end Check_Modifiers;
+
+      procedure Test_Modifier
+        (Native_Key : String;
+         Physical_Key : Key;
+         Shift_On, Ctrl_On, Alt_On : Boolean)
+      is
+      begin
+         --  Press the native modifier key.
+         Run_X11_Command
+           ("xdotool keydown " & Native_Key);
+
+         Expect_Key (Key_Down, Physical_Key);
+
+         AUnit.Assertions.Assert
+           (Is_Key_Down (Physical_Key),
+            "Modifier key state not set");
+
+         Check_Modifiers
+           (Current_Modifiers,
+            Shift_On, Ctrl_On, Alt_On);
+
+         --  Generate keyboard events while the modifier is held.
+         Run_X11_Command ("xdotool key F2");
+
+         Expect_Key (Key_Down, Key_F2);
+
+         Check_Modifiers
+           (E.Mods, Shift_On, Ctrl_On, Alt_On);
+
+         Expect_Key (Key_Up, Key_F2);
+
+         Check_Modifiers
+           (E.Mods, Shift_On, Ctrl_On, Alt_On);
+
+         --  Release the modifier.
+         Run_X11_Command
+           ("xdotool keyup " & Native_Key);
+
+         Expect_Key (Key_Up, Physical_Key);
+
+         AUnit.Assertions.Assert
+           (not Is_Key_Down (Physical_Key),
+            "Modifier key state not cleared");
+
+         Check_Modifiers
+           (Current_Modifiers, False, False, False);
+
+         --  Subsequent events must not contain stale modifiers.
+         Run_X11_Command ("xdotool key F2");
+
+         Expect_Key (Key_Down, Key_F2);
+
+         Check_Modifiers
+           (E.Mods, False, False, False);
+
+         Expect_Key (Key_Up, Key_F2);
+
+         Check_Modifiers
+           (E.Mods, False, False, False);
+      end Test_Modifier;
    begin
       Initialize (OK);
       AUnit.Assertions.Assert (OK, "Initialization failed");
@@ -254,10 +365,52 @@ package body Port_Tests is
       AUnit.Assertions.Assert
         (State_Clear, "Keyboard state retained after focus loss");
 
+      --  Ensure the second window has keyboard focus.
+      Run_X11_Command
+        ("xdotool search --sync --onlyvisible " &
+         "--name '^PAL Queue B$' windowfocus --sync");
+
+      --  Drain events remaining from the focus test.
+      loop
+         Poll (E);
+         exit when E.Kind = None;
+      end loop;
+
+      --  Verify native Shift handling.
+      Test_Modifier
+        ("Shift_L", Key_Left_Shift,
+         Shift_On => True,
+         Ctrl_On  => False,
+         Alt_On   => False);
+
+      --  Verify native Ctrl handling.
+      Test_Modifier
+        ("Control_L", Key_Left_Ctrl,
+         Shift_On => False,
+         Ctrl_On  => True,
+         Alt_On   => False);
+
+      --  Verify native Alt handling.
+      Test_Modifier
+        ("Alt_L", Key_Left_Alt,
+         Shift_On => False,
+         Ctrl_On  => False,
+         Alt_On   => True);
+
       Finalize;
 
-   exception
+      exception
       when others =>
+         --  Release any keys left held by a failed test.
+         begin
+            Run_X11_Command
+              ("xdotool keyup " & Input_Key &
+               " Shift_L Control_L Alt_L F2");
+         exception
+            when others =>
+               null;
+         end;
+
          if Is_Initialized then
             Finalize;
          end if;
@@ -534,6 +687,93 @@ package body Port_Tests is
          raise;
    end Test_X11_Delayed_Event;
 
+   procedure Test_X11_Window_Close
+     (T : in out AUnit.Test_Cases.Test_Case'Class)
+   is
+      pragma Unreferenced (T);
+
+      OK : Boolean;
+      W1 : Window_Id;
+      W2 : Window_Id;
+      E  : Event;
+
+      Received : Boolean := False;
+   begin
+      Initialize (OK);
+
+      AUnit.Assertions.Assert
+        (OK, "Initialization failed");
+
+      Create_Window
+        ("PAL Close Test", (320, 240),
+         (Hidden => False, others => <>), W1);
+
+      Create_Window
+        ("PAL Other Window", (320, 240),
+         (Hidden => True, others => <>), W2);
+
+      AUnit.Assertions.Assert
+        (W1 /= No_Window and then W2 /= No_Window,
+         "Window creation failed");
+
+      --  Wait until the target window is visible and send
+      --  a native WM_DELETE_WINDOW client message.
+      Run_X11_Command
+        ("id=$(xdotool search --sync --onlyvisible " &
+         "--name '^PAL Close Test$') && " &
+         "python3 src/ports/x11/send_close.py ""$id""");
+
+      --  Wait for the translated close event.
+      for I in 1 .. 50 loop
+         Wait (E, 20);
+
+         if E.Kind = Window_Close then
+            AUnit.Assertions.Assert
+              (E.Window = W1,
+               "Close event identifies incorrect window");
+
+            Received := True;
+            exit;
+         end if;
+      end loop;
+
+      AUnit.Assertions.Assert
+        (Received,
+         "Native window close event was not received");
+
+      --  A close request must not implicitly destroy a window.
+      AUnit.Assertions.Assert
+        (Is_Open (W1),
+         "Window destroyed before application requested it");
+
+      AUnit.Assertions.Assert
+        (Is_Open (W2),
+         "Unrelated window affected by close request");
+
+      --  The application explicitly destroys the target.
+      Destroy_Window (W1);
+
+      AUnit.Assertions.Assert
+        (not Is_Open (W1),
+         "Requested window destruction failed");
+
+      AUnit.Assertions.Assert
+        (Is_Open (W2),
+         "Unrelated window destroyed");
+
+      Destroy_Window (W2);
+
+      Finalize;
+
+   exception
+      when others =>
+         if Is_Initialized then
+            Finalize;
+         end if;
+
+         raise;
+   end Test_X11_Window_Close;
+
    procedure Register
      (T : in out Base_Tests.Base_Test; Selection : String)
    is
@@ -561,6 +801,8 @@ package body Port_Tests is
            (T, Test_X11_Mouse_Buttons'Access, "IT-X11: Mouse Buttons");
          AUnit.Test_Cases.Registration.Register_Routine
            (T, Test_X11_Delayed_Event'Access, "IT-X11: Delayed Event");
+         AUnit.Test_Cases.Registration.Register_Routine
+           (T, Test_X11_Window_Close'Access, "IT-X11: Window Close");
       end if;
    end Register;
 
