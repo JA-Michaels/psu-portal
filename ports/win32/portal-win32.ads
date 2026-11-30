@@ -85,6 +85,19 @@ private package Portal.Win32 is
       Colors : DWORD := 0;  --  RGBQUAD[1], unused for 32bpp
    end record with Convention => C;
 
+   type TRACK_MOUSE_EVENT is record
+      Size       : DWORD;
+      Flags      : DWORD;
+      Window     : HWND;
+      Hover_Time : DWORD;
+   end record
+     with Convention => C;
+
+   type Cursor_Point is record
+      X : long;
+      Y : long;
+   end record
+     with Convention => C_Pass_By_Copy;
    type XINPUT_GAMEPAD is record
       wButtons      : WORD;
       bLeftTrigger  : unsigned_char;
@@ -159,6 +172,9 @@ private package Portal.Win32 is
    IDC_NO       : constant := 32648;
    IDC_HAND     : constant := 32649;
 
+   TME_LEAVE    : constant DWORD := 16#00000002#;
+   WM_SETCURSOR : constant UINT := 16#0020#;
+   HTCLIENT     : constant := 1;
    XINPUT_GAMEPAD_DPAD_UP        : constant WORD := 16#0001#;
    XINPUT_GAMEPAD_DPAD_DOWN      : constant WORD := 16#0002#;
    XINPUT_GAMEPAD_DPAD_LEFT      : constant WORD := 16#0004#;
@@ -185,6 +201,8 @@ private package Portal.Win32 is
      with Import, Convention => Stdcall, External_Name => "GetModuleHandleA";
    function RegisterClassExA (Class : access constant WNDCLASSEXA) return ATOM
      with Import, Convention => Stdcall, External_Name => "RegisterClassExA";
+   function UnregisterClassA (Class_Name : LPCSTR; Instance : HINSTANCE) return BOOL
+     with Import, Convention => Stdcall, External_Name => "UnregisterClassA";
    function CreateWindowExA
      (Ex_Style : DWORD; Class_Name, Window_Name : LPCSTR; Style : DWORD;
       X, Y, W, H : int; Parent : HWND; Menu : HANDLE; Instance : HINSTANCE;
@@ -237,6 +255,10 @@ private package Portal.Win32 is
      with Import, Convention => Stdcall, External_Name => "GetTickCount64";
    procedure Win_Sleep (Ms : DWORD)
      with Import, Convention => Stdcall, External_Name => "Sleep";
+   function TrackMouseEvent (Info : access TRACK_MOUSE_EVENT) return BOOL
+     with Import, Convention => Stdcall, External_Name => "TrackMouseEvent";
+   function Native_Window_From_Point (P : Cursor_Point) return HWND
+     with Import, Convention => Stdcall, External_Name => "WindowFromPoint";
    function XInputGetState (dwUserIndex : DWORD; pState : in out XINPUT_STATE) return DWORD
       with Import, Convention => Stdcall, External_Name => "XInputGetState";
    function GetForegroundWindow return HWND

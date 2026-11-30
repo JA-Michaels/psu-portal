@@ -305,4 +305,18 @@ private package Portal.Xlib is
       Root_X, Root_Y, Win_X, Win_Y : access int; Mask : access unsigned) return Bool
      with Import, Convention => C, External_Name => "XQueryPointer";
 
+   --  Native platform bindings used by Portal.Backend.
+
+   type XImage_Layout is record
+      Width, Height, Xoffset, Format : int;
+      Data : System.Address;
+
+      Byte_Order, Bitmap_Unit,
+        Bitmap_Bit_Order, Bitmap_Pad : int;
+
+      Depth, Bytes_Per_Line, Bits_Per_Pixel : int;
+
+      Red_Mask, Green_Mask, Blue_Mask : unsigned_long;
+   end record with Convention => C;
+
 end Portal.Xlib;
