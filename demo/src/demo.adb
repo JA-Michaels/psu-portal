@@ -5,6 +5,7 @@ with Bedrock.Screen; use Bedrock.Screen;
 with Portal.Backend; use Portal.Backend;
 with Portal.Framebuffer; use Portal.Framebuffer;
 with Portal.Input; use Portal.Input;
+with Bedrock.Input;
 
 procedure Demo is
    type Buffer_Access is access Buffer;
@@ -26,9 +27,9 @@ procedure Demo is
    H_Px : Pixels := 480;
    Paddle_Width : constant Extent := 12;
    Paddle_Height : Extent := 80;
-   Paddle_Speed : constant Pixels := 5;
+   Paddle_Speed : constant Pixels := 15;
    Ball_Size : constant Extent := 12;
-   Ball_Speed : constant Pixels := 4;
+   Ball_Speed : constant Pixels := 10;
    Left_X : constant Pixels := 20;
    function Right_X return Pixels is (W_Px - 32);
    Left_Y, Right_Y : Pixels := 200;
@@ -143,7 +144,7 @@ procedure Demo is
             Right_Y := Right_Y + Paddle_Speed;
          end if;
       end if;
-         
+
       if Input_Left_Y > 5000 or else Input_Left_Y < -5000 then
          Left_Y := Left_Y - Pixels (Integer (Input_Left_Y)
             * Integer (Paddle_Speed) / 32767);
@@ -344,6 +345,12 @@ begin
                          + 8 * Integer (E.Wheel_Y))));
                      Left_Y := Clamp_Paddle (Integer (Left_Y));
                      Right_Y := Clamp_Paddle (Integer (Right_Y));
+                  end if;
+               when Gamepad_Axis_Motion =>
+                  if E.Axis = Bedrock.Input.Left_Y then
+                     Input_Left_Y := E.Value;
+                  elsif E.Axis = Bedrock.Input.Right_Y then
+                     Input_Right_Y := E.Value;
                   end if;
                when others =>
                   null;

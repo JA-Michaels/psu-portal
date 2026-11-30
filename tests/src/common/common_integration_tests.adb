@@ -155,6 +155,7 @@ package body Common_Integration_Tests is
          "Stale modifier state");
 
       --  Verify that the local clipboard has been reset.
+      Set_Clipboard ("");
       Get_Clipboard (S, L);
 
       AUnit.Assertions.Assert

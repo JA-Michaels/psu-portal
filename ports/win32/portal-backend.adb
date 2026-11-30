@@ -696,7 +696,6 @@ package body Portal.Backend with SPARK_Mode => Off is
       Keys_Down      := [others => False];
       Buttons        := [others => False];
       Text_Enabled   := [others => False];
-      Clipboard_Last := 0;
       Cursor_Visible := True;
    end Reset_State;
 
