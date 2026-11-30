@@ -27,9 +27,9 @@ procedure Demo is
    H_Px : Pixels := 480;
    Paddle_Width : constant Extent := 12;
    Paddle_Height : Extent := 80;
-   Paddle_Speed : constant Pixels := 15;
+   Paddle_Speed : constant Pixels := 5;
    Ball_Size : constant Extent := 12;
-   Ball_Speed : constant Pixels := 10;
+   Ball_Speed : constant Pixels := 4;
    Left_X : constant Pixels := 20;
    function Right_X return Pixels is (W_Px - 32);
    Left_Y, Right_Y : Pixels := 200;
