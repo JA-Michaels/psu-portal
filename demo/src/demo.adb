@@ -40,6 +40,8 @@ procedure Demo is
    Frames, FPS, Last_Report : Natural := 0;
    Last_DX, Last_DY : Integer := 0;
    Last_X, Last_Y : Integer := 0;
+   Input_Left_Y  : Bedrock.Input.Axis_Value := 0;
+   Input_Right_Y : Bedrock.Input.Axis_Value := 0;
 
    procedure Update_Title;
    function Clamp_Paddle (Y : Integer) return Pixels;
@@ -140,6 +142,16 @@ procedure Demo is
          if Is_Key_Down (Key_K) then
             Right_Y := Right_Y + Paddle_Speed;
          end if;
+      end if;
+         
+      if Input_Left_Y > 5000 or else Input_Left_Y < -5000 then
+         Left_Y := Left_Y - Pixels (Integer (Input_Left_Y)
+            * Integer (Paddle_Speed) / 32767);
+      end if;
+
+      if Input_Right_Y > 5000 or else Input_Right_Y < -5000 then
+         Right_Y := Right_Y - Pixels (Integer (Input_Right_Y)
+            * Integer (Paddle_Speed) / 32767);
       end if;
       Left_Y := Clamp_Paddle (Integer (Left_Y));
       Right_Y := Clamp_Paddle (Integer (Right_Y));

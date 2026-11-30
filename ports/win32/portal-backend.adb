@@ -13,6 +13,8 @@ with Interfaces.C;        use Interfaces.C;
 with System;              use type System.Address;
 with Portal.Win32;        use Portal.Win32;
 with Ada.Unchecked_Deallocation;
+with Bedrock.Input;
+with Ada.Strings.UTF_Encoding.Wide_Strings;
 
 package body Portal.Backend with SPARK_Mode => Off is
 
@@ -43,8 +45,9 @@ package body Portal.Backend with SPARK_Mode => Off is
    Text_Enabled : array (Valid_Window_Id) of Boolean := [others => False];
    Cursor_Visible : Boolean := True;
 
-   Clipboard      : String (1 .. Max_Clipboard);
-   Clipboard_Last : Natural := 0;
+   Gamepad_Cache      : array (Valid_Gamepad_Id) of Gamepad_State :=
+      [others => (Connected => False, others => <>)];
+   Gamepad_Check_Time : array (Valid_Gamepad_Id) of Ticks := [others => 0];
 
    type Byte is mod 2 ** 8;
    type Byte_Array is array (Natural range <>) of Byte with Pack;
@@ -72,6 +75,7 @@ package body Portal.Backend with SPARK_Mode => Off is
    function Current_Mods return Modifiers;
    function Wnd_Proc (H : HWND; Msg : UINT; W : WPARAM; L : LPARAM) return LRESULT
      with Convention => Stdcall;
+   procedure Update_Gamepads;
    procedure Pump;
    procedure Reset_State;
 
@@ -604,6 +608,9 @@ package body Portal.Backend with SPARK_Mode => Off is
             end if;
 
             return DefWindowProcA (H, Msg, W, L);
+         when WM_CLIPBOARDUPDATE =>
+            Enqueue ((Kind => Clipboard_Changed, Time => T, Window => Id));
+         return 0;
 
          when WM_DESTROY =>
             return 0;
@@ -612,6 +619,52 @@ package body Portal.Backend with SPARK_Mode => Off is
             return DefWindowProcA (H, Msg, W, L);
       end case;
    end Wnd_Proc;
+
+   procedure Update_Gamepads is
+      W  : constant Window_Id := Id_Of (GetForegroundWindow);
+      T  : constant Ticks := Now;
+   begin
+      if W = No_Window then
+         return;
+      end if;
+      for Id in Valid_Gamepad_Id loop
+         if Gamepad_Cache (Id).Connected
+            or else T >= Gamepad_Check_Time (Id)
+         then
+            declare
+               State : constant Gamepad_State := Gamepad (Id);
+            begin
+               if State.Connected /= Gamepad_Cache (Id).Connected then
+                  if State.Connected then
+                     Enqueue ((Kind => Gamepad_Connected, Time => T, Window => W, Gamepad => Id));
+                  else
+                     Enqueue ((Kind => Gamepad_Disconnected, Time => T,
+                        Window => W, Gamepad => Id));
+                  end if;
+               end if;
+               for B in Gamepad_Button loop
+                  if State.Buttons (B) /= Gamepad_Cache (Id).Buttons (B) then
+                     if State.Buttons (B) then
+                        Enqueue ((Kind => Gamepad_Button_Down, Time => T, Window => W,
+                           Pad => Id, Pad_Button => B));
+                     else
+                        Enqueue ((Kind => Gamepad_Button_Up, Time => T, Window => W,
+                           Pad => Id, Pad_Button => B));
+                     end if;
+                  end if;
+               end loop;
+               for A in Gamepad_Axis loop
+                  if State.Axes (A) /= Gamepad_Cache (Id).Axes (A) then
+                     Enqueue ((Kind => Gamepad_Axis_Motion, Time => T, Window => W,
+                        Axis_Pad => Id, Axis => A, Value => State.Axes (A)));
+                  end if;
+               end loop;
+               Gamepad_Cache (Id) := State;
+               Gamepad_Check_Time (Id) := T + 1000;
+            end;
+         end if;
+      end loop;
+   end Update_Gamepads;
 
    procedure Pump is
       M : aliased MSG;
@@ -629,6 +682,7 @@ package body Portal.Backend with SPARK_Mode => Off is
             null;
          end if;
       end loop;
+      Update_Gamepads;
    end Pump;
 
    ---------------------------------------------------------------------
@@ -738,6 +792,9 @@ package body Portal.Backend with SPARK_Mode => Off is
                Style  => Style,
                others => <>);
             Window := W;
+            if AddClipboardFormatListener (Slots (W).Handle) = 0 then
+               null;
+            end if;
             return;
          end if;
       end loop;
@@ -745,6 +802,9 @@ package body Portal.Backend with SPARK_Mode => Off is
 
    procedure Destroy_Window (Window : Window_Id) is
    begin
+      if RemoveClipboardFormatListener (Slots (Window).Handle) = 0 then
+         null;
+      end if;
       if DestroyWindow (Slots (Window).Handle) = 0 then
          null;
       end if;
@@ -942,8 +1002,40 @@ package body Portal.Backend with SPARK_Mode => Off is
    function Mouse_Buttons return Button_State is (Buttons);
 
    function Gamepad (Id : Valid_Gamepad_Id) return Gamepad_State is
-     ((Connected => False, others => <>));
-   --  Milestone: XInputGetState.
+      State : XINPUT_STATE;
+   begin
+      if XInputGetState (DWORD (Id) - 1, State) = 0 then
+         return (
+            Connected => True,
+            Buttons   => [
+               South          => (State.Gamepad.wButtons and XINPUT_GAMEPAD_A) /= 0,
+               East           => (State.Gamepad.wButtons and XINPUT_GAMEPAD_B) /= 0,
+               West           => (State.Gamepad.wButtons and XINPUT_GAMEPAD_X) /= 0,
+               North          => (State.Gamepad.wButtons and XINPUT_GAMEPAD_Y) /= 0,
+               Left_Shoulder  => (State.Gamepad.wButtons and XINPUT_GAMEPAD_LEFT_SHOULDER) /= 0,
+               Right_Shoulder => (State.Gamepad.wButtons and XINPUT_GAMEPAD_RIGHT_SHOULDER) /= 0,
+               Back_Button    => (State.Gamepad.wButtons and XINPUT_GAMEPAD_BACK) /= 0,
+               Left_Stick     => (State.Gamepad.wButtons and XINPUT_GAMEPAD_LEFT_THUMB) /= 0,
+               Right_Stick    => (State.Gamepad.wButtons and XINPUT_GAMEPAD_RIGHT_THUMB) /= 0,
+               DPad_Up        => (State.Gamepad.wButtons and XINPUT_GAMEPAD_DPAD_UP) /= 0,
+               DPad_Down      => (State.Gamepad.wButtons and XINPUT_GAMEPAD_DPAD_DOWN) /= 0,
+               DPad_Left      => (State.Gamepad.wButtons and XINPUT_GAMEPAD_DPAD_LEFT) /= 0,
+               DPad_Right     => (State.Gamepad.wButtons and XINPUT_GAMEPAD_DPAD_RIGHT) /= 0,
+               Bedrock.Input.Start => (State.Gamepad.wButtons and XINPUT_GAMEPAD_START) /= 0,
+               Guide          => False       -- No XINPUT_GAMEPAD value for Guide
+            ],
+            Axes      => [
+               Left_X        => Axis_Value (State.Gamepad.sThumbLX),
+               Left_Y        => Axis_Value (State.Gamepad.sThumbLY),
+               Right_X       => Axis_Value (State.Gamepad.sThumbRX),
+               Right_Y       => Axis_Value (State.Gamepad.sThumbRY),
+               Left_Trigger  => Axis_Value (State.Gamepad.bLeftTrigger) * 32767 / 255,
+               Right_Trigger => Axis_Value (State.Gamepad.bRightTrigger) * 32767 / 255
+            ]);
+      else
+         return (Connected => False, others => <>);
+      end if;
+   end Gamepad;
 
    procedure Set_Text_Input (Window : Window_Id; Enabled : Boolean) is
    begin
@@ -977,16 +1069,154 @@ package body Portal.Backend with SPARK_Mode => Off is
    end Set_Cursor_Visible;
 
    procedure Get_Clipboard (Text : out String; Last : out Natural) is
-      N : constant Natural := Natural'Min (Text'Length, Clipboard_Last);
+      hData : HANDLE;
+      pData : LPVOID;
    begin
-      Text (Text'First .. Text'First + N - 1) := Clipboard (1 .. N);
-      Last := Text'First + N - 1;
+      if OpenClipboard (System.Null_Address) = 0 then
+         declare
+            Max_Wait : constant Ticks := 25;
+            Deadline : constant Ticks := Now + Max_Wait;
+            Success  : Boolean := False;
+         begin
+            loop
+               if OpenClipboard (System.Null_Address) /= 0 then
+                  Success := True;
+                  exit;
+               end if;
+               exit when Now >= Deadline;
+               delay 0.005;
+            end loop;
+            if not Success then
+               Last := Text'First - 1;
+               return;
+            end if;
+         end;
+      end if;
+      hData := GetClipboardData (CF_UNICODETEXT);
+      if hData = System.Null_Address then
+         if CloseClipboard = 0 then
+            null;
+         end if;
+         Last := Text'First - 1;
+         return;
+      end if;
+      pData := GlobalLock (hData);
+      if pData = System.Null_Address then
+         if CloseClipboard = 0 then
+            null;
+         end if;
+         Last := Text'First - 1;
+         return;
+      end if;
+      declare
+         Alloc_Units : constant size_t := GlobalSize (hData) / 2;
+         Data_Limit  : constant Natural :=
+            Natural (size_t'Min (Alloc_Units, size_t (Max_Clipboard)));
+         Data : Wide_String (1 .. Data_Limit);
+         for Data'Address use pData;
+         pragma Import (Ada, Data);
+         Str_Len : Natural := 0;
+      begin
+         for I in 1 .. Data_Limit loop
+            exit when Data (I) = Wide_Character'Val (0);
+            Str_Len := I;
+         end loop;
+         if Str_Len > 0 and then Text'Length > 0 then
+            declare
+               Temp_Text : constant String :=
+                  Ada.Strings.UTF_Encoding.Wide_Strings.Encode (Data (1 .. Str_Len));
+               Copy_Len  : constant Natural := Natural'Min (Text'Length, Temp_Text'Length);
+            begin
+               if Copy_Len > 0 then
+                  Text (Text'First .. Text'First + Copy_Len - 1) :=
+                     Temp_Text (Temp_Text'First .. Temp_Text'First + Copy_Len - 1);
+                  Last := Text'First + Copy_Len - 1;
+               else
+                  Last := Text'First - 1;
+               end if;
+            end;
+         else
+            Last := Text'First - 1;
+         end if;
+      end;
+      if GlobalUnlock (hData) = 0 then
+         null;
+      end if;
+      if CloseClipboard = 0 then
+         null;
+      end if;
    end Get_Clipboard;
 
    procedure Set_Clipboard (Text : String) is
+      hMem  : HGLOBAL;
+      pMem  : LPVOID;
+      Temp_Text : constant Wide_String :=
+         Ada.Strings.UTF_Encoding.Wide_Strings.Decode (Text);
+      Alloc_Bytes : constant size_t := size_t ((Temp_Text'Length + 1) * 2);
    begin
-      Clipboard (1 .. Text'Length) := Text;
-      Clipboard_Last := Text'Length;
+      hMem := GlobalAlloc (GMEM_MOVEABLE, Alloc_Bytes);
+      if hMem = System.Null_Address then
+         return;
+      end if;
+      pMem := GlobalLock (hMem);
+      if pMem = System.Null_Address then
+         if GlobalFree (hMem) = System.Null_Address then
+            null;
+         end if;
+         return;
+      end if;
+      declare
+         Dest_Text : Wide_String (1 .. Temp_Text'Length + 1);
+         for Dest_Text'Address use pMem;
+         pragma Import (Ada, Dest_Text);
+      begin
+         if Temp_Text'Length > 0 then
+            Dest_Text (1 .. Temp_Text'Length) := Temp_Text;
+         end if;
+         Dest_Text (Temp_Text'Length + 1) := Wide_Character'Val (0);
+      end;
+      if GlobalUnlock (hMem) = 0 then
+         null;
+      end if;
+      if OpenClipboard (System.Null_Address) = 0 then
+         declare
+            Max_Wait : constant Ticks := 25;
+            Deadline : constant Ticks := Now + Max_Wait;
+            Success  : Boolean := False;
+         begin
+            loop
+               if OpenClipboard (System.Null_Address) /= 0 then
+                  Success := True;
+                  exit;
+               end if;
+               exit when Now >= Deadline;
+               delay 0.005;
+            end loop;
+            if not Success then
+               if GlobalFree (hMem) = System.Null_Address then
+                  null;
+               end if;
+               return;
+            end if;
+         end;
+      end if;
+      if EmptyClipboard = 0 then
+         if CloseClipboard = 0 then
+            null;
+         end if;
+         if GlobalFree (hMem) = System.Null_Address then
+            null;
+         end if;
+         return;
+      end if;
+      if SetClipboardData (CF_UNICODETEXT, hMem) = System.Null_Address then
+         if GlobalFree (hMem) = System.Null_Address then
+            null;
+         end if;
+      end if;
+      if CloseClipboard = 0 then
+         null;
+      end if;
    end Set_Clipboard;
 
    function Now return Ticks is

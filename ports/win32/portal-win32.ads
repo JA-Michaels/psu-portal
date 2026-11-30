@@ -16,7 +16,10 @@ private package Portal.Win32 is
    subtype HICON     is HANDLE;
    subtype HBRUSH    is HANDLE;
    subtype LPCSTR    is System.Address;
+   subtype HGLOBAL   is System.Address;
+   subtype LPVOID    is System.Address;
    type UINT   is new unsigned;
+   type WORD   is new unsigned_short;
    type DWORD  is new unsigned_long;  --  32-bit on Windows
    type BOOL   is new int;
    type WPARAM is mod 2 ** Standard'Address_Size;
@@ -95,6 +98,22 @@ private package Portal.Win32 is
       Y : long;
    end record
      with Convention => C_Pass_By_Copy;
+   type XINPUT_GAMEPAD is record
+      wButtons      : WORD;
+      bLeftTrigger  : unsigned_char;
+      bRightTrigger : unsigned_char;
+      sThumbLX      : short;
+      sThumbLY      : short;
+      sThumbRX      : short;
+      sThumbRY      : short;
+   end record
+      with Convention => C;
+
+   type XINPUT_STATE is record
+      dwPacketNumber : DWORD;
+      Gamepad        : XINPUT_GAMEPAD;
+   end record
+      with Convention => C;
 
    ---------------------------------------------------------------------
    --  Constants
@@ -140,6 +159,7 @@ private package Portal.Win32 is
    WM_XBUTTONDOWN  : constant := 16#020B#;
    WM_XBUTTONUP    : constant := 16#020C#;
    WM_MOUSELEAVE   : constant := 16#02A3#;
+   WM_CLIPBOARDUPDATE : constant := 16#031D#;
 
    IDC_ARROW : constant := 32512;
    IDC_IBEAM : constant := 32513;
@@ -155,6 +175,23 @@ private package Portal.Win32 is
    TME_LEAVE    : constant DWORD := 16#00000002#;
    WM_SETCURSOR : constant UINT := 16#0020#;
    HTCLIENT     : constant := 1;
+   XINPUT_GAMEPAD_DPAD_UP        : constant WORD := 16#0001#;
+   XINPUT_GAMEPAD_DPAD_DOWN      : constant WORD := 16#0002#;
+   XINPUT_GAMEPAD_DPAD_LEFT      : constant WORD := 16#0004#;
+   XINPUT_GAMEPAD_DPAD_RIGHT     : constant WORD := 16#0008#;
+   XINPUT_GAMEPAD_START          : constant WORD := 16#0010#;
+   XINPUT_GAMEPAD_BACK           : constant WORD := 16#0020#;
+   XINPUT_GAMEPAD_LEFT_THUMB     : constant WORD := 16#0040#;
+   XINPUT_GAMEPAD_RIGHT_THUMB    : constant WORD := 16#0080#;
+   XINPUT_GAMEPAD_LEFT_SHOULDER  : constant WORD := 16#0100#;
+   XINPUT_GAMEPAD_RIGHT_SHOULDER : constant WORD := 16#0200#;
+   XINPUT_GAMEPAD_A              : constant WORD := 16#1000#;
+   XINPUT_GAMEPAD_B              : constant WORD := 16#2000#;
+   XINPUT_GAMEPAD_X              : constant WORD := 16#4000#;
+   XINPUT_GAMEPAD_Y              : constant WORD := 16#8000#;
+
+   CF_UNICODETEXT : constant UINT := 16#000D#;
+   GMEM_MOVEABLE : constant UINT := 16#0002#;
 
    ---------------------------------------------------------------------
    --  Functions
@@ -222,5 +259,33 @@ private package Portal.Win32 is
      with Import, Convention => Stdcall, External_Name => "TrackMouseEvent";
    function Native_Window_From_Point (P : Cursor_Point) return HWND
      with Import, Convention => Stdcall, External_Name => "WindowFromPoint";
+   function XInputGetState (dwUserIndex : DWORD; pState : in out XINPUT_STATE) return DWORD
+      with Import, Convention => Stdcall, External_Name => "XInputGetState";
+   function GetForegroundWindow return HWND
+      with Import, Convention => Stdcall, External_Name => "GetForegroundWindow";
+   function AddClipboardFormatListener (lHwnd : HWND) return BOOL
+      with Import, Convention => Stdcall, External_Name => "AddClipboardFormatListener";
+   function RemoveClipboardFormatListener (lHwnd : HWND) return BOOL
+      with Import, Convention => Stdcall, External_Name => "RemoveClipboardFormatListener";
+   function OpenClipboard (hWndNewOwner : HWND) return BOOL
+      with Import, Convention => Stdcall, External_Name => "OpenClipboard";
+   function CloseClipboard return BOOL
+      with Import, Convention => Stdcall, External_Name => "CloseClipboard";
+   function GetClipboardData (uFormat : UINT) return HANDLE
+      with Import, Convention => Stdcall, External_Name => "GetClipboardData";
+   function SetClipboardData (uFormat : UINT; hMem : HANDLE) return HANDLE
+      with Import, Convention => Stdcall, External_Name => "SetClipboardData";
+   function EmptyClipboard return BOOL
+      with Import, Convention => Stdcall, External_Name => "EmptyClipboard";
+   function GlobalLock (hMem : HGLOBAL) return LPVOID
+      with Import, Convention => Stdcall, External_Name => "GlobalLock";
+   function GlobalUnlock (hMem : HGLOBAL) return BOOL
+      with Import, Convention => Stdcall, External_Name => "GlobalUnlock";
+   function GlobalSize (hMem : HGLOBAL) return size_t
+      with Import, Convention => Stdcall, External_Name => "GlobalSize";
+   function GlobalAlloc (uFlags : UINT; dwBytes : size_t) return HGLOBAL
+      with Import, Convention => Stdcall, External_Name => "GlobalAlloc";
+   function GlobalFree (hMem : HGLOBAL) return HGLOBAL
+      with Import, Convention => Stdcall, External_Name => "GlobalFree";
 
 end Portal.Win32;
