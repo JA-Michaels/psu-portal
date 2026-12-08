@@ -30,6 +30,14 @@ package body Portal.Backend with SPARK_Mode => Off is
    end record;
    Slots : array (Valid_Window_Id) of Window_Slot;
 
+   type Mouse_Move_State is record
+      Delta_X   : Pixels := 0;
+      Delta_Y   : Pixels := 0;
+      Mouse_Pos : Point := (0, 0);
+      Deadline  : Ticks := 0;
+   end record;
+   Mouse_Movement : Mouse_Move_State;
+
    Max_Queue : constant := 256;
    Queue     : array (1 .. Max_Queue) of Event;
    Q_Head, Q_Count : Natural := 0;
@@ -59,6 +67,7 @@ package body Portal.Backend with SPARK_Mode => Off is
    function Wnd_Proc (H : HWND; Msg : UINT; W : WPARAM; L : LPARAM) return LRESULT
      with Convention => Stdcall;
    procedure Update_Gamepads;
+   procedure Mouse_Enqueue (T : Ticks; Id : Window_Id);
    procedure Pump;
 
    procedure Enqueue (E : Event) is
@@ -224,17 +233,18 @@ package body Portal.Backend with SPARK_Mode => Off is
                   and then Raw_Input.Header.dwType = RIM_TYPEMOUSE
                   and then (Raw_Input.Mouse.usFlags and MOUSE_MOVE_ABSOLUTE) = 0
                then
-                  Enqueue ((Kind => Mouse_Move, Time => T, Window => Id,
-                     At_Pos => Mouse_Position (Id), Delta_X => Pixels (Raw_Input.Mouse.lLastX),
-                     Delta_Y => Pixels (Raw_Input.Mouse.lLastY), Held => Buttons));
+                  Mouse_Movement.Delta_X :=
+                     Mouse_Movement.Delta_X + Pixels (Raw_Input.Mouse.lLastX);
+                  Mouse_Movement.Delta_Y :=
+                     Mouse_Movement.Delta_Y + Pixels (Raw_Input.Mouse.lLastY);
+                  Mouse_Enqueue (T, Id);
                end if;
             end;
             return DefWindowProcA (H, Msg, W, L);
 
          when WM_MOUSEMOVE =>
-            Enqueue ((Kind => Mouse_Move, Time => T, Window => Id,
-                      At_Pos => (Lo (L), Hi (L)), Delta_X => 0, Delta_Y => 0,
-                      Held => Buttons));
+            Mouse_Movement.Mouse_Pos := (Lo (L), Hi (L));
+            Mouse_Enqueue (T, Id);
             return 0;
 
          when WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
@@ -330,6 +340,25 @@ package body Portal.Backend with SPARK_Mode => Off is
          end if;
       end loop;
    end Update_Gamepads;
+
+   procedure Mouse_Enqueue (T : Ticks; Id : Window_Id) is
+      Coalesce_Interval : constant Ticks := 5;
+   begin
+      if Mouse_Movement.Deadline > T then
+         return;
+      end if;
+      Enqueue ((Kind => Mouse_Move, Time => T, Window => Id,
+         At_Pos => Mouse_Movement.Mouse_Pos,
+         Delta_X => Mouse_Movement.Delta_X,
+         Delta_Y => Mouse_Movement.Delta_Y,
+         Held => Buttons));
+      Mouse_Movement := (
+         Delta_X => 0,
+         Delta_Y => 0,
+         Mouse_Pos => Mouse_Movement.Mouse_Pos,
+         Deadline => T + Coalesce_Interval
+      );
+   end Mouse_Enqueue;
 
    procedure Pump is
       M : aliased MSG;
