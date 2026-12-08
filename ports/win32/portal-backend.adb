@@ -67,6 +67,7 @@ package body Portal.Backend with SPARK_Mode => Off is
    function Wnd_Proc (H : HWND; Msg : UINT; W : WPARAM; L : LPARAM) return LRESULT
      with Convention => Stdcall;
    procedure Update_Gamepads;
+   function Add_Deltas (D : Pixels; L : long) return Pixels;
    procedure Mouse_Enqueue (T : Ticks; Id : Window_Id);
    procedure Pump;
 
@@ -179,22 +180,7 @@ package body Portal.Backend with SPARK_Mode => Off is
             Enqueue ((Kind => Window_Expose, Time => T, Window => Id));
             return DefWindowProcA (H, Msg, W, L);
          when WM_SETFOCUS =>
-         declare
-            Device : aliased RAWINPUTDEVICE :=
-               (usUsagePage => HID_USAGE_PAGE_GENERIC,
-               usUsage     => HID_USAGE_GENERIC_MOUSE,
-               dwFlags     => 0,
-               hwndTarget  => H);
-         begin
-            if RegisterRawInputDevices
-               (pRawInputDevices => Device'Access,
-               uiNumDevices => 1,
-               cbSize => RAWINPUTDEVICE'Size / 8) = 0
-            then
-               null;
-            end if;
             Enqueue ((Kind => Window_Focus_In, Time => T, Window => Id)); return 0;
-         end;
          when WM_KILLFOCUS =>
             Enqueue ((Kind => Window_Focus_Out, Time => T, Window => Id)); return 0;
 
@@ -234,9 +220,9 @@ package body Portal.Backend with SPARK_Mode => Off is
                   and then (Raw_Input.Mouse.usFlags and MOUSE_MOVE_ABSOLUTE) = 0
                then
                   Mouse_Movement.Delta_X :=
-                     Mouse_Movement.Delta_X + Pixels (Raw_Input.Mouse.lLastX);
+                     Add_Deltas (Mouse_Movement.Delta_X, Raw_Input.Mouse.lLastX);
                   Mouse_Movement.Delta_Y :=
-                     Mouse_Movement.Delta_Y + Pixels (Raw_Input.Mouse.lLastY);
+                     Add_Deltas (Mouse_Movement.Delta_Y, Raw_Input.Mouse.lLastY);
                   Mouse_Enqueue (T, Id);
                end if;
             end;
@@ -341,6 +327,18 @@ package body Portal.Backend with SPARK_Mode => Off is
       end loop;
    end Update_Gamepads;
 
+   function Add_Deltas (D : Pixels; L : long) return Pixels is
+      Result : constant long_long := long_long (D) + long_long (L);
+   begin
+      if Result > long_long (Pixels'Last) then
+         return Pixels'Last;
+      elsif Result < long_long (Pixels'First) then
+         return Pixels'First;
+      else
+         return Pixels (Result);
+      end if;
+   end Add_Deltas;
+
    procedure Mouse_Enqueue (T : Ticks; Id : Window_Id) is
       Coalesce_Interval : constant Ticks := 5;
    begin
@@ -390,6 +388,21 @@ package body Portal.Backend with SPARK_Mode => Off is
              Cursor => LoadCursorA (System.Null_Address, To_Address (IDC_ARROW)),
              Class_Name => Class_Name'Address,
              others => <>);
+      declare
+         Device : aliased RAWINPUTDEVICE :=
+            (usUsagePage => HID_USAGE_PAGE_GENERIC,
+            usUsage     => HID_USAGE_GENERIC_MOUSE,
+            dwFlags     => 0,
+            hwndTarget  => System.Null_Address);
+      begin
+         if RegisterRawInputDevices
+            (pRawInputDevices => Device'Access,
+            uiNumDevices => 1,
+            cbSize => RAWINPUTDEVICE'Size / 8) = 0
+         then
+            null;
+         end if;
+      end;
       Success := RegisterClassExA (WC'Access) /= 0;
       Initialized := Success;
    end Initialize;
@@ -447,23 +460,6 @@ package body Portal.Backend with SPARK_Mode => Off is
             if AddClipboardFormatListener (Slots (W).Handle) = 0 then
                null;
             end if;
-            declare
-               Device : aliased RAWINPUTDEVICE :=
-                  (usUsagePage => HID_USAGE_PAGE_GENERIC,
-                  usUsage     => HID_USAGE_GENERIC_MOUSE,
-                  dwFlags     => 0,
-                  hwndTarget  => H);
-            begin
-               if RegisterRawInputDevices
-                  (pRawInputDevices => Device'Access,
-                  uiNumDevices => 1,
-                  cbSize => RAWINPUTDEVICE'Size / 8) = 0
-               then
-                  Destroy_Window (W);
-                  Window := No_Window;
-                  return;
-               end if;
-            end;
             return;
          end if;
       end loop;
