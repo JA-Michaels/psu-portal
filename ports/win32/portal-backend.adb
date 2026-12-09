@@ -14,6 +14,7 @@ with System;              use type System.Address;
 with Portal.Win32;        use Portal.Win32;
 with Bedrock.Input;
 with Ada.Strings.UTF_Encoding.Wide_Strings;
+with System.Storage_Elements;
 
 package body Portal.Backend with SPARK_Mode => Off is
 
@@ -28,6 +29,14 @@ package body Portal.Backend with SPARK_Mode => Off is
       Size   : Bedrock.Screen.Size;
    end record;
    Slots : array (Valid_Window_Id) of Window_Slot;
+
+   type Mouse_Move_State is record
+      Delta_X   : Pixels := 0;
+      Delta_Y   : Pixels := 0;
+      Mouse_Pos : Point := (0, 0);
+      Deadline  : Ticks := 0;
+   end record;
+   Mouse_Movement : Mouse_Move_State;
 
    Max_Queue : constant := 256;
    Queue     : array (1 .. Max_Queue) of Event;
@@ -58,6 +67,8 @@ package body Portal.Backend with SPARK_Mode => Off is
    function Wnd_Proc (H : HWND; Msg : UINT; W : WPARAM; L : LPARAM) return LRESULT
      with Convention => Stdcall;
    procedure Update_Gamepads;
+   function Add_Deltas (D : Pixels; L : long) return Pixels;
+   procedure Mouse_Enqueue (T : Ticks; Id : Window_Id);
    procedure Pump;
 
    procedure Enqueue (E : Event) is
@@ -197,10 +208,29 @@ package body Portal.Backend with SPARK_Mode => Off is
             end if;
             return 0;
 
+         when WM_INPUT =>
+            declare
+               Raw_Input : aliased RAWINPUT;
+               Size : aliased UINT := RAWINPUT'Size / 8;
+            begin
+               if GetRawInputData (HRAWINPUT (System'To_Address (
+                  System.Storage_Elements.Integer_Address (L))), RID_INPUT, Raw_Input'Address,
+                  Size'Access, UINT (RAWINPUTHEADER'Size / 8)) /= UINT'Last
+                  and then Raw_Input.Header.dwType = RIM_TYPEMOUSE
+                  and then (Raw_Input.Mouse.usFlags and MOUSE_MOVE_ABSOLUTE) = 0
+               then
+                  Mouse_Movement.Delta_X :=
+                     Add_Deltas (Mouse_Movement.Delta_X, Raw_Input.Mouse.lLastX);
+                  Mouse_Movement.Delta_Y :=
+                     Add_Deltas (Mouse_Movement.Delta_Y, Raw_Input.Mouse.lLastY);
+                  Mouse_Enqueue (T, Id);
+               end if;
+            end;
+            return DefWindowProcA (H, Msg, W, L);
+
          when WM_MOUSEMOVE =>
-            Enqueue ((Kind => Mouse_Move, Time => T, Window => Id,
-                      At_Pos => (Lo (L), Hi (L)), Delta_X => 0, Delta_Y => 0,
-                      Held => Buttons));
+            Mouse_Movement.Mouse_Pos := (Lo (L), Hi (L));
+            Mouse_Enqueue (T, Id);
             return 0;
 
          when WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
@@ -297,6 +327,37 @@ package body Portal.Backend with SPARK_Mode => Off is
       end loop;
    end Update_Gamepads;
 
+   function Add_Deltas (D : Pixels; L : long) return Pixels is
+      Result : constant long_long := long_long (D) + long_long (L);
+   begin
+      if Result > long_long (Pixels'Last) then
+         return Pixels'Last;
+      elsif Result < long_long (Pixels'First) then
+         return Pixels'First;
+      else
+         return Pixels (Result);
+      end if;
+   end Add_Deltas;
+
+   procedure Mouse_Enqueue (T : Ticks; Id : Window_Id) is
+      Coalesce_Interval : constant Ticks := 5;
+   begin
+      if Mouse_Movement.Deadline > T then
+         return;
+      end if;
+      Enqueue ((Kind => Mouse_Move, Time => T, Window => Id,
+         At_Pos => Mouse_Movement.Mouse_Pos,
+         Delta_X => Mouse_Movement.Delta_X,
+         Delta_Y => Mouse_Movement.Delta_Y,
+         Held => Buttons));
+      Mouse_Movement := (
+         Delta_X => 0,
+         Delta_Y => 0,
+         Mouse_Pos => Mouse_Movement.Mouse_Pos,
+         Deadline => T + Coalesce_Interval
+      );
+   end Mouse_Enqueue;
+
    procedure Pump is
       M : aliased MSG;
    begin
@@ -327,6 +388,21 @@ package body Portal.Backend with SPARK_Mode => Off is
              Cursor => LoadCursorA (System.Null_Address, To_Address (IDC_ARROW)),
              Class_Name => Class_Name'Address,
              others => <>);
+      declare
+         Device : aliased RAWINPUTDEVICE :=
+            (usUsagePage => HID_USAGE_PAGE_GENERIC,
+            usUsage     => HID_USAGE_GENERIC_MOUSE,
+            dwFlags     => 0,
+            hwndTarget  => System.Null_Address);
+      begin
+         if RegisterRawInputDevices
+            (pRawInputDevices => Device'Access,
+            uiNumDevices => 1,
+            cbSize => RAWINPUTDEVICE'Size / 8) = 0
+         then
+            null;
+         end if;
+      end;
       Success := RegisterClassExA (WC'Access) /= 0;
       Initialized := Success;
    end Initialize;
