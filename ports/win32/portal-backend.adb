@@ -34,6 +34,8 @@ package body Portal.Backend with SPARK_Mode => Off is
    Queue     : array (1 .. Max_Queue) of Event;
    Q_Head, Q_Count : Natural := 0;
 
+   High_Surrogate : Wide_Character := ' ';
+
    Keys_Down : array (Key) of Boolean := [others => False];
    Buttons   : Button_State := [others => False];
    Text_Enabled : array (Valid_Window_Id) of Boolean := [others => False];
@@ -192,9 +194,44 @@ package body Portal.Backend with SPARK_Mode => Off is
             return 0;
 
          when WM_CHAR =>
-            if Text_Enabled (Id) and then W in 16#20# .. 16#7E# then
-               Enqueue ((Kind => Text_Input, Time => T, Window => Id,
-                         Text => [Character'Val (W), ' ', ' ', ' '], Length => 1));
+            if Text_Enabled (Id) then
+               if W in 16#20# .. 16#7E# or else W in 16#A0# .. 16#D7FF#
+                  or else W in 16#F900# .. 16#FFFD#
+               then
+                  declare
+                     W_String : constant Wide_String := [1 => Wide_Character'Val (W)];
+                     UTF8 : constant String :=
+                        Ada.Strings.UTF_Encoding.Wide_Strings.Encode (W_String);
+                     Bytes : Text_Bytes := [others => ' '];
+                  begin
+                     High_Surrogate := ' ';
+                     Bytes (1 .. UTF8'Length) := UTF8;
+                     Enqueue ((Kind => Text_Input, Time => T, Window => Id,
+                        Text => Bytes, Length => UTF8'Length));
+                  end;
+               elsif W in 16#D800# .. 16#DBFF# then
+                  High_Surrogate := Wide_Character'Val (W);
+               elsif W in 16#DC00# .. 16#DFFF# then
+                  if High_Surrogate /= ' ' then
+                     declare
+                        Low_Surrogate : constant Wide_Character := Wide_Character'Val (W);
+                        H : constant Natural := Wide_Character'Pos (High_Surrogate);
+                        L : constant Natural := Wide_Character'Pos (Low_Surrogate);
+                        UTF32_Char : constant Natural :=
+                           16#10000# + ((H - 16#D800#) * 16#400#) + (L - 16#DC00#);
+                        W_String : constant Wide_Wide_String :=
+                           [1 => Wide_Wide_Character'Val (UTF32_Char)];
+                        UTF8 : constant String :=
+                           Ada.Strings.UTF_Encoding.Wide_Wide_Strings.Encode (W_String);
+                        Bytes : Text_Bytes := [others => ' '];
+                     begin
+                        Bytes (1 .. UTF8'Length) := UTF8;
+                        Enqueue ((Kind => Text_Input, Time => T, Window => Id,
+                           Text => Bytes, Length => UTF8'Length));
+                     end;
+                  end if;
+                  High_Surrogate := ' ';
+               end if;
             end if;
             return 0;
 
