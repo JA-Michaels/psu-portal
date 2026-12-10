@@ -135,6 +135,7 @@ private package Portal.Win32 is
    WM_CHAR         : constant := 16#0102#;
    WM_SYSKEYDOWN   : constant := 16#0104#;
    WM_SYSKEYUP     : constant := 16#0105#;
+   WM_UNICHAR      : constant := 16#0109#;
    WM_MOUSEMOVE    : constant := 16#0200#;
    WM_LBUTTONDOWN  : constant := 16#0201#;
    WM_LBUTTONUP    : constant := 16#0202#;

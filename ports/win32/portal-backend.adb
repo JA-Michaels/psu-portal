@@ -14,6 +14,7 @@ with System;              use type System.Address;
 with Portal.Win32;        use Portal.Win32;
 with Bedrock.Input;
 with Ada.Strings.UTF_Encoding.Wide_Strings;
+with Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
 
 package body Portal.Backend with SPARK_Mode => Off is
 
@@ -194,6 +195,26 @@ package body Portal.Backend with SPARK_Mode => Off is
             if Text_Enabled (Id) and then W in 16#20# .. 16#7E# then
                Enqueue ((Kind => Text_Input, Time => T, Window => Id,
                          Text => [Character'Val (W), ' ', ' ', ' '], Length => 1));
+            end if;
+            return 0;
+
+         when WM_UNICHAR =>
+            if W = 16#FFFF# then
+               return 1;
+            end if;
+            if Text_Enabled (Id) and then W <= 16#10FFFF#
+               and then W not in 16#D800# .. 16#DFFF#
+            then
+               declare
+                  W_String : constant Wide_Wide_String := [1 => Wide_Wide_Character'Val (W)];
+                  UTF8 : constant String :=
+                     Ada.Strings.UTF_Encoding.Wide_Wide_Strings.Encode (W_String);
+                  Bytes : Text_Bytes := [others => ' '];
+               begin
+                  Bytes (1 .. UTF8'Length) := UTF8;
+                  Enqueue ((Kind => Text_Input, Time => T, Window => Id,
+                     Text => Bytes, Length => UTF8'Length));
+               end;
             end if;
             return 0;
 
