@@ -14,12 +14,13 @@ with System;              use type System.Address;
 with Portal.Win32;        use Portal.Win32;
 with Bedrock.Input;
 with Ada.Strings.UTF_Encoding.Wide_Strings;
+with Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
 
 package body Portal.Backend with SPARK_Mode => Off is
 
    Initialized : Boolean := False;
    Instance    : HINSTANCE;
-   Class_Name  : constant String := "PortalWindow" & ASCII.NUL;
+   Class_Name  : constant Wide_String := "PortalWindow" & Wide_Character'Val (0);
    Start       : Unsigned_64 := 0;
 
    type Window_Slot is record
@@ -32,6 +33,8 @@ package body Portal.Backend with SPARK_Mode => Off is
    Max_Queue : constant := 256;
    Queue     : array (1 .. Max_Queue) of Event;
    Q_Head, Q_Count : Natural := 0;
+
+   High_Surrogate : Wide_Character := ' ';
 
    Keys_Down : array (Key) of Boolean := [others => False];
    Buttons   : Button_State := [others => False];
@@ -148,7 +151,7 @@ package body Portal.Backend with SPARK_Mode => Off is
       T  : constant Ticks := Now;
    begin
       if Id = No_Window then
-         return DefWindowProcA (H, Msg, W, L);
+         return DefWindowProcW (H, Msg, W, L);
       end if;
 
       case Msg is
@@ -167,7 +170,7 @@ package body Portal.Backend with SPARK_Mode => Off is
             return 0;
          when WM_PAINT =>
             Enqueue ((Kind => Window_Expose, Time => T, Window => Id));
-            return DefWindowProcA (H, Msg, W, L);
+            return DefWindowProcW (H, Msg, W, L);
          when WM_SETFOCUS =>
             Enqueue ((Kind => Window_Focus_In, Time => T, Window => Id)); return 0;
          when WM_KILLFOCUS =>
@@ -191,9 +194,64 @@ package body Portal.Backend with SPARK_Mode => Off is
             return 0;
 
          when WM_CHAR =>
-            if Text_Enabled (Id) and then W in 16#20# .. 16#7E# then
-               Enqueue ((Kind => Text_Input, Time => T, Window => Id,
-                         Text => [Character'Val (W), ' ', ' ', ' '], Length => 1));
+            if Text_Enabled (Id) then
+               if W in 16#20# .. 16#7E# or else W in 16#A0# .. 16#D7FF#
+                  or else W in 16#F900# .. 16#FFFD#
+               then
+                  declare
+                     W_String : constant Wide_String := [1 => Wide_Character'Val (W)];
+                     UTF8 : constant String :=
+                        Ada.Strings.UTF_Encoding.Wide_Strings.Encode (W_String);
+                     Bytes : Text_Bytes := [others => ' '];
+                  begin
+                     High_Surrogate := ' ';
+                     Bytes (1 .. UTF8'Length) := UTF8;
+                     Enqueue ((Kind => Text_Input, Time => T, Window => Id,
+                        Text => Bytes, Length => UTF8'Length));
+                  end;
+               elsif W in 16#D800# .. 16#DBFF# then
+                  High_Surrogate := Wide_Character'Val (W);
+               elsif W in 16#DC00# .. 16#DFFF# then
+                  if High_Surrogate /= ' ' then
+                     declare
+                        Low_Surrogate : constant Wide_Character := Wide_Character'Val (W);
+                        H : constant Natural := Wide_Character'Pos (High_Surrogate);
+                        L : constant Natural := Wide_Character'Pos (Low_Surrogate);
+                        UTF32_Char : constant Natural :=
+                           16#10000# + ((H - 16#D800#) * 16#400#) + (L - 16#DC00#);
+                        W_String : constant Wide_Wide_String :=
+                           [1 => Wide_Wide_Character'Val (UTF32_Char)];
+                        UTF8 : constant String :=
+                           Ada.Strings.UTF_Encoding.Wide_Wide_Strings.Encode (W_String);
+                        Bytes : Text_Bytes := [others => ' '];
+                     begin
+                        Bytes (1 .. UTF8'Length) := UTF8;
+                        Enqueue ((Kind => Text_Input, Time => T, Window => Id,
+                           Text => Bytes, Length => UTF8'Length));
+                     end;
+                  end if;
+                  High_Surrogate := ' ';
+               end if;
+            end if;
+            return 0;
+
+         when WM_UNICHAR =>
+            if W = 16#FFFF# then
+               return 1;
+            end if;
+            if Text_Enabled (Id) and then W <= 16#10FFFF#
+               and then W not in 16#D800# .. 16#DFFF#
+            then
+               declare
+                  W_String : constant Wide_Wide_String := [1 => Wide_Wide_Character'Val (W)];
+                  UTF8 : constant String :=
+                     Ada.Strings.UTF_Encoding.Wide_Wide_Strings.Encode (W_String);
+                  Bytes : Text_Bytes := [others => ' '];
+               begin
+                  Bytes (1 .. UTF8'Length) := UTF8;
+                  Enqueue ((Kind => Text_Input, Time => T, Window => Id,
+                     Text => Bytes, Length => UTF8'Length));
+               end;
             end if;
             return 0;
 
@@ -247,7 +305,7 @@ package body Portal.Backend with SPARK_Mode => Off is
             return 0;
 
          when others =>
-            return DefWindowProcA (H, Msg, W, L);
+            return DefWindowProcW (H, Msg, W, L);
       end case;
    end Wnd_Proc;
 
@@ -300,11 +358,11 @@ package body Portal.Backend with SPARK_Mode => Off is
    procedure Pump is
       M : aliased MSG;
    begin
-      while PeekMessageA (M'Access, System.Null_Address, 0, 0, PM_REMOVE) /= 0 loop
+      while PeekMessageW (M'Access, System.Null_Address, 0, 0, PM_REMOVE) /= 0 loop
          if TranslateMessage (M'Access) = 0 then
             null;
          end if;
-         if DispatchMessageA (M'Access) = 0 then
+         if DispatchMessageW (M'Access) = 0 then
             null;
          end if;
       end loop;
@@ -316,18 +374,18 @@ package body Portal.Backend with SPARK_Mode => Off is
    ---------------------------------------------------------------------
 
    procedure Initialize (Success : out Boolean) is
-      WC : aliased WNDCLASSEXA;
+      WC : aliased WNDCLASSEXW;
    begin
-      Instance := GetModuleHandleA (System.Null_Address);
+      Instance := GetModuleHandleW (System.Null_Address);
       Start := GetTickCount64;
-      WC := (Size => WNDCLASSEXA'Size / 8,
+      WC := (Size => WNDCLASSEXW'Size / 8,
              Style => CS_OWNDC + CS_HREDRAW + CS_VREDRAW,
              Proc => Wnd_Proc'Access,
              Instance => Instance,
-             Cursor => LoadCursorA (System.Null_Address, To_Address (IDC_ARROW)),
+             Cursor => LoadCursorW (System.Null_Address, To_Address (IDC_ARROW)),
              Class_Name => Class_Name'Address,
              others => <>);
-      Success := RegisterClassExA (WC'Access) /= 0;
+      Success := RegisterClassExW (WC'Access) /= 0;
       Initialized := Success;
    end Initialize;
 
@@ -356,7 +414,9 @@ package body Portal.Backend with SPARK_Mode => Off is
    is
       Style : DWORD := (if Flags.Borderless then WS_POPUP else WS_OVERLAPPEDWINDOW);
       R     : aliased Win_Rect := (0, 0, long (Size.Width), long (Size.Height));
-      T     : constant String := Title & ASCII.NUL;
+      T     : constant Wide_String :=
+         Ada.Strings.UTF_Encoding.Wide_Strings.Decode (Title)
+         & Wide_Character'Val (0);
       H     : HWND;
    begin
       Window := No_Window;
@@ -371,7 +431,7 @@ package body Portal.Backend with SPARK_Mode => Off is
       end if;
       for W in Valid_Window_Id loop
          if not Slots (W).Open then
-            H := CreateWindowExA
+            H := CreateWindowExW
               (0, Class_Name'Address, T'Address, Style,
                CW_USEDEFAULT, CW_USEDEFAULT,
                int (R.Right - R.Left), int (R.Bottom - R.Top),
@@ -401,9 +461,11 @@ package body Portal.Backend with SPARK_Mode => Off is
    end Destroy_Window;
 
    procedure Set_Title (Window : Window_Id; Title : String) is
-      T : constant String := Title & ASCII.NUL;
+      T : constant Wide_String :=
+         Ada.Strings.UTF_Encoding.Wide_Strings.Decode (Title)
+         & Wide_Character'Val (0);
    begin
-      if SetWindowTextA (Slots (Window).Handle, T'Address) = 0 then
+      if SetWindowTextW (Slots (Window).Handle, T'Address) = 0 then
          null;
       end if;
    end Set_Title;
@@ -583,7 +645,7 @@ package body Portal.Backend with SPARK_Mode => Off is
            when Resize_NWSE => IDC_SIZENWSE, when Resize_NESW => IDC_SIZENESW,
            when Not_Allowed => IDC_NO, when Busy => IDC_WAIT);
    begin
-      Cursor_Cur := LoadCursorA (System.Null_Address, To_Address (Id));
+      Cursor_Cur := LoadCursorW (System.Null_Address, To_Address (Id));
       if SetCursor (Cursor_Cur) = System.Null_Address then
          null;
       end if;

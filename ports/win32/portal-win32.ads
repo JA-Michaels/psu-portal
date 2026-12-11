@@ -16,6 +16,7 @@ private package Portal.Win32 is
    subtype HICON     is HANDLE;
    subtype HBRUSH    is HANDLE;
    subtype LPCSTR    is System.Address;
+   subtype LPCWSTR   is System.Address;
    subtype HGLOBAL   is System.Address;
    subtype LPVOID    is System.Address;
    type UINT   is new unsigned;
@@ -51,7 +52,7 @@ private package Portal.Win32 is
       Private_Field : DWORD;
    end record with Convention => C;
 
-   type WNDCLASSEXA is record
+   type WNDCLASSEXW is record
       Size        : UINT;
       Style       : UINT;
       Proc        : WNDPROC;
@@ -61,8 +62,8 @@ private package Portal.Win32 is
       Icon        : HICON := System.Null_Address;
       Cursor      : HCURSOR;
       Background  : HBRUSH := System.Null_Address;
-      Menu_Name   : LPCSTR := System.Null_Address;
-      Class_Name  : LPCSTR;
+      Menu_Name   : LPCWSTR := System.Null_Address;
+      Class_Name  : LPCWSTR;
       Icon_Small  : HICON := System.Null_Address;
    end record with Convention => C;
 
@@ -135,6 +136,7 @@ private package Portal.Win32 is
    WM_CHAR         : constant := 16#0102#;
    WM_SYSKEYDOWN   : constant := 16#0104#;
    WM_SYSKEYUP     : constant := 16#0105#;
+   WM_UNICHAR      : constant := 16#0109#;
    WM_MOUSEMOVE    : constant := 16#0200#;
    WM_LBUTTONDOWN  : constant := 16#0201#;
    WM_LBUTTONUP    : constant := 16#0202#;
@@ -181,21 +183,21 @@ private package Portal.Win32 is
    --  Functions
    ---------------------------------------------------------------------
 
-   function GetModuleHandleA (Name : LPCSTR) return HINSTANCE
-     with Import, Convention => Stdcall, External_Name => "GetModuleHandleA";
-   function RegisterClassExA (Class : access constant WNDCLASSEXA) return ATOM
-     with Import, Convention => Stdcall, External_Name => "RegisterClassExA";
-   function CreateWindowExA
-     (Ex_Style : DWORD; Class_Name, Window_Name : LPCSTR; Style : DWORD;
+   function GetModuleHandleW (Name : LPCWSTR) return HINSTANCE
+     with Import, Convention => Stdcall, External_Name => "GetModuleHandleW";
+   function RegisterClassExW (Class : access constant WNDCLASSEXW) return ATOM
+     with Import, Convention => Stdcall, External_Name => "RegisterClassExW";
+   function CreateWindowExW
+     (Ex_Style : DWORD; Class_Name, Window_Name : LPCWSTR; Style : DWORD;
       X, Y, W, H : int; Parent : HWND; Menu : HANDLE; Instance : HINSTANCE;
       Param : System.Address) return HWND
-     with Import, Convention => Stdcall, External_Name => "CreateWindowExA";
+     with Import, Convention => Stdcall, External_Name => "CreateWindowExW";
    function DestroyWindow (H : HWND) return BOOL
      with Import, Convention => Stdcall, External_Name => "DestroyWindow";
    function ShowWindow (H : HWND; Cmd : int) return BOOL
      with Import, Convention => Stdcall, External_Name => "ShowWindow";
-   function SetWindowTextA (H : HWND; Text : LPCSTR) return BOOL
-     with Import, Convention => Stdcall, External_Name => "SetWindowTextA";
+   function SetWindowTextW (H : HWND; Text : LPCWSTR) return BOOL
+     with Import, Convention => Stdcall, External_Name => "SetWindowTextW";
    function SetWindowPos
      (H, After : HWND; X, Y, W, Hh : int; Flags : UINT) return BOOL
      with Import, Convention => Stdcall, External_Name => "SetWindowPos";
@@ -203,15 +205,15 @@ private package Portal.Win32 is
      with Import, Convention => Stdcall, External_Name => "GetClientRect";
    function AdjustWindowRect (R : access Win_Rect; Style : DWORD; Menu : BOOL) return BOOL
      with Import, Convention => Stdcall, External_Name => "AdjustWindowRect";
-   function DefWindowProcA (H : HWND; Msg : UINT; W : WPARAM; L : LPARAM) return LRESULT
-     with Import, Convention => Stdcall, External_Name => "DefWindowProcA";
-   function PeekMessageA
+   function DefWindowProcW (H : HWND; Msg : UINT; W : WPARAM; L : LPARAM) return LRESULT
+     with Import, Convention => Stdcall, External_Name => "DefWindowProcW";
+   function PeekMessageW
      (M : access MSG; H : HWND; Min, Max : UINT; Remove : UINT) return BOOL
-     with Import, Convention => Stdcall, External_Name => "PeekMessageA";
+     with Import, Convention => Stdcall, External_Name => "PeekMessageW";
    function TranslateMessage (M : access constant MSG) return BOOL
      with Import, Convention => Stdcall, External_Name => "TranslateMessage";
-   function DispatchMessageA (M : access constant MSG) return LRESULT
-     with Import, Convention => Stdcall, External_Name => "DispatchMessageA";
+   function DispatchMessageW (M : access constant MSG) return LRESULT
+     with Import, Convention => Stdcall, External_Name => "DispatchMessageW";
    function GetDC (H : HWND) return HDC
      with Import, Convention => Stdcall, External_Name => "GetDC";
    function ReleaseDC (H : HWND; D : HDC) return int
@@ -221,8 +223,8 @@ private package Portal.Win32 is
       Bits : System.Address; Info : access constant BITMAPINFO;
       Usage : UINT; Rop : DWORD) return int
      with Import, Convention => Stdcall, External_Name => "StretchDIBits";
-   function LoadCursorA (Instance : HINSTANCE; Name : LPCSTR) return HCURSOR
-     with Import, Convention => Stdcall, External_Name => "LoadCursorA";
+   function LoadCursorW (Instance : HINSTANCE; Name : LPCWSTR) return HCURSOR
+     with Import, Convention => Stdcall, External_Name => "LoadCursorW";
    function SetCursor (C : HCURSOR) return HCURSOR
      with Import, Convention => Stdcall, External_Name => "SetCursor";
    function ShowCursor (Show : BOOL) return int
