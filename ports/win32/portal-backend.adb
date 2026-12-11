@@ -242,6 +242,7 @@ package body Portal.Backend with SPARK_Mode => Off is
             return 0;
 
          when WM_DPICHANGED =>
+               Enqueue ((Kind => Window_DPI_Changed, Time => T, Window => Id, DPI => Scale (Id)));
             return 0;
 
          when WM_DESTROY =>

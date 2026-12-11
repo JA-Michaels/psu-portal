@@ -302,6 +302,9 @@ begin
                   Input_Right_Y := E.Value;
                end if;
 
+            when Window_DPI_Changed =>
+               Put_Line ("DPI changed to:" & Integer'Image (E.DPI));
+
             when others =>
                null;
 
