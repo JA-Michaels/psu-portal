@@ -8,6 +8,9 @@
 --  (OpenClipboard/GetClipboardData), WM_UNICHAR / surrogate pairs for
 --  text, per-monitor DPI awareness manifest.
 
+with Portal.Pixel_Conversion;
+with Portal.Input_Math;
+with Portal.Event_Queue;
 with Interfaces;          use Interfaces;
 with Interfaces.C;        use Interfaces.C;
 with System;              use type System.Address;
@@ -34,9 +37,7 @@ package body Portal.Backend with SPARK_Mode => Off is
    end record;
    Slots : array (Valid_Window_Id) of Window_Slot;
 
-   Max_Queue : constant := 256;
-   Queue     : array (1 .. Max_Queue) of Event;
-   Q_Head, Q_Count : Natural := 0;
+   Pending : Portal.Event_Queue.Queue;
 
    Keys_Down : array (Key) of Boolean := [others => False];
    Buttons   : Button_State := [others => False];
@@ -46,8 +47,7 @@ package body Portal.Backend with SPARK_Mode => Off is
    Clipboard      : String (1 .. Max_Clipboard);
    Clipboard_Last : Natural := 0;
 
-   type Byte is mod 2 ** 8;
-   type Byte_Array is array (Natural range <>) of Byte with Pack;
+   subtype Byte_Array is Portal.Pixel_Conversion.Byte_Array;
    type Byte_Array_Access is access Byte_Array;
 
    procedure Free_Presentation_Data is
@@ -65,7 +65,6 @@ package body Portal.Backend with SPARK_Mode => Off is
      (W /= No_Window and then Slots (W).Open);
 
    procedure Enqueue (E : Event);
-   function Dequeue return Event;
    function Id_Of (H : HWND) return Window_Id;
    function To_Key (VK : WPARAM) return Key;
    function To_Physical_Key (VK : WPARAM; L : LPARAM) return Key;
@@ -75,7 +74,8 @@ package body Portal.Backend with SPARK_Mode => Off is
    procedure Pump;
    procedure Reset_State;
 
-   function Mouse_Delta (Current, Previous : Pixels) return Pixels;
+   function Mouse_Delta (Current, Previous : Pixels) return Pixels
+     renames Portal.Input_Math.Mouse_Delta;
 
    procedure Apply_Cursor (Window : Window_Id);
    procedure Refresh_Cursor;
@@ -84,19 +84,8 @@ package body Portal.Backend with SPARK_Mode => Off is
 
    procedure Enqueue (E : Event) is
    begin
-      if Q_Count < Max_Queue then
-         Queue ((Q_Head + Q_Count) mod Max_Queue + 1) := E;
-         Q_Count := Q_Count + 1;
-      end if;
+      Portal.Event_Queue.Push (Pending, E);
    end Enqueue;
-
-   function Dequeue return Event is
-      E : constant Event := Queue (Q_Head + 1);
-   begin
-      Q_Head := (Q_Head + 1) mod Max_Queue;
-      Q_Count := Q_Count - 1;
-      return E;
-   end Dequeue;
 
    function Id_Of (H : HWND) return Window_Id is
    begin
@@ -314,19 +303,6 @@ package body Portal.Backend with SPARK_Mode => Off is
      (Pixels (To_I16 (Unsigned_16 (L and 16#FFFF#))));
    function Hi (L : LPARAM) return Pixels is
      (Pixels (To_I16 (Unsigned_16 ((L / 16#10000#) and 16#FFFF#))));
-
-   function Mouse_Delta
-     (Current, Previous : Pixels) return Pixels
-   is
-      Difference : constant Integer :=
-        Integer (Current) - Integer (Previous);
-   begin
-      return Pixels
-        (Integer'Max
-           (Integer (Pixels'First),
-            Integer'Min
-              (Integer (Pixels'Last), Difference)));
-   end Mouse_Delta;
 
    procedure Apply_Cursor (Window : Window_Id) is
       C : HCURSOR := System.Null_Address;
@@ -617,7 +593,7 @@ package body Portal.Backend with SPARK_Mode => Off is
       M : aliased MSG;
    begin
       --  Avoid draining native messages into a full event queue.
-      while Q_Count <= Max_Queue - 2
+      while Portal.Event_Queue.Count (Pending) <= Portal.Event_Queue.Capacity - 2
         and then PeekMessageA
           (M'Access, System.Null_Address, 0, 0, PM_REMOVE) /= 0
       loop
@@ -637,8 +613,7 @@ package body Portal.Backend with SPARK_Mode => Off is
 
    procedure Reset_State is
    begin
-      Q_Head         := 0;
-      Q_Count        := 0;
+      Portal.Event_Queue.Reset (Pending);
       Keys_Down      := [others => False];
       Buttons        := [others => False];
       Text_Enabled   := [others => False];
@@ -836,9 +811,7 @@ package body Portal.Backend with SPARK_Mode => Off is
       H : constant Natural := Natural (Height (Frame));
 
       Required : constant Long_Long_Integer :=
-        Long_Long_Integer (W) * Long_Long_Integer (H) * 4;
-
-      I : Natural := 0;
+        Portal.Pixel_Conversion.Required_Bytes (Width (Frame), Height (Frame));
 
       Info : aliased constant BITMAPINFO :=
         (Header =>
@@ -850,27 +823,13 @@ package body Portal.Backend with SPARK_Mode => Off is
 
       DC : HDC;
    begin
-      if Required not in 1 .. Long_Long_Integer (Natural'Last) then
+      if not Portal.Pixel_Conversion.Valid_Byte_Count (Required) then
          return;
       end if;
 
       Ensure_Presentation_Data (Positive (Required));
 
-      --  Convert RGBA to native BGRX.
-      for Y in 0 .. Frame.Height loop
-         for X in 0 .. Frame.Width loop
-            declare
-               C : constant Color := Frame.Data (Y, X);
-            begin
-               Presentation_Data (I)     := Byte (C.B);
-               Presentation_Data (I + 1) := Byte (C.G);
-               Presentation_Data (I + 2) := Byte (C.R);
-               Presentation_Data (I + 3) := 0;
-
-               I := I + 4;
-            end;
-         end loop;
-      end loop;
+      Portal.Pixel_Conversion.Convert (Frame, Presentation_Data.all);
 
       DC := GetDC (Slots (Window).Handle);
 
@@ -899,8 +858,8 @@ package body Portal.Backend with SPARK_Mode => Off is
    procedure Poll (E : out Event) is
    begin
       Pump;
-      if Q_Count > 0 then
-         E := Dequeue;
+      if not Portal.Event_Queue.Is_Empty (Pending) then
+         Portal.Event_Queue.Pop (Pending, E);
       else
          E := No_Event;
       end if;

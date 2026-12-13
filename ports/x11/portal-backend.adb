@@ -5,6 +5,10 @@
 --  clipboard through selections, DPI from Xft.dpi, gamepads via
 --  evdev (X11 has none).
 
+with Portal.Pixel_Format;
+with Portal.Pixel_Conversion;
+with Portal.Input_Math;
+with Portal.Event_Queue;
 with Ada.Real_Time;
 with Interfaces.C;         use Interfaces.C;
 with Interfaces.C.Strings; use Interfaces.C.Strings;
@@ -45,9 +49,7 @@ package body Portal.Backend with SPARK_Mode => Off is
    Cursor_Cache : array (Cursor_Shape) of Xlib.Cursor :=
       [others => 0];
 
-   Max_Queue : constant := 256;
-   Queue     : array (1 .. Max_Queue) of Event;
-   Q_Head, Q_Count : Natural := 0;
+   Pending : Portal.Event_Queue.Queue;
 
    Keys_Down : array (Key) of Boolean := [others => False];
    Scancode_Map : array (Natural range 0 .. 255) of Key := [others => Key_Unknown];
@@ -59,8 +61,7 @@ package body Portal.Backend with SPARK_Mode => Off is
    Clipboard      : String (1 .. Max_Clipboard);
    Clipboard_Last : Natural := 0;
 
-   type Byte is mod 2 ** 8;
-   type Byte_Array is array (Natural range <>) of Byte with Pack;
+   subtype Byte_Array is Portal.Pixel_Conversion.Byte_Array;
    type Byte_Array_Access is access Byte_Array;
 
    procedure Free_Presentation_Data is
@@ -71,7 +72,6 @@ package body Portal.Backend with SPARK_Mode => Off is
 
    function Id_Of (H : Xlib.Window) return Window_Id;
    procedure Enqueue (E : Event);
-   function Dequeue return Event;
    function To_Key (Sym : XID) return Key;
    procedure Build_Scancode_Map;
    function State_To_Mods (State : unsigned) return Modifiers;
@@ -87,7 +87,8 @@ package body Portal.Backend with SPARK_Mode => Off is
 
    procedure Reset_State;
 
-   function Mouse_Delta (Current, Previous : Pixels) return Pixels;
+   function Mouse_Delta (Current, Previous : Pixels) return Pixels
+     renames Portal.Input_Math.Mouse_Delta;
 
    procedure Ensure_Presentation_Data (Required : Positive);
 
@@ -109,19 +110,8 @@ package body Portal.Backend with SPARK_Mode => Off is
 
    procedure Enqueue (E : Event) is
    begin
-      if Q_Count < Max_Queue then
-         Queue ((Q_Head + Q_Count) mod Max_Queue + 1) := E;
-         Q_Count := Q_Count + 1;
-      end if;
+      Portal.Event_Queue.Push (Pending, E);
    end Enqueue;
-
-   function Dequeue return Event is
-      E : constant Event := Queue (Q_Head + 1);
-   begin
-      Q_Head := (Q_Head + 1) mod Max_Queue;
-      Q_Count := Q_Count - 1;
-      return E;
-   end Dequeue;
 
    ---------------------------------------------------------------------
    --  Key translation: keysym -> Portal.Input.Key. US layout, minimal.
@@ -196,19 +186,6 @@ package body Portal.Backend with SPARK_Mode => Off is
        Ctrl      => (State and 4) /= 0,
        Alt       => (State and 8) /= 0,
        Super     => (State and 64) /= 0));
-
-   function Mouse_Delta
-     (Current, Previous : Pixels) return Pixels
-   is
-      Difference : constant Integer :=
-        Integer (Current) - Integer (Previous);
-   begin
-      return Pixels
-        (Integer'Max
-           (Integer (Pixels'First),
-            Integer'Min
-              (Integer (Pixels'Last), Difference)));
-   end Mouse_Delta;
 
    ---------------------------------------------------------------------
    --  Translate one XEvent into zero or more Portal events
@@ -413,7 +390,7 @@ package body Portal.Backend with SPARK_Mode => Off is
    begin
       --  A native event may generate up to two Portal events.
       --  Leave pending native events queued when capacity is low.
-      while Q_Count <= Max_Queue - 2
+      while Portal.Event_Queue.Count (Pending) <= Portal.Event_Queue.Capacity - 2
         and then XPending (Display) > 0
       loop
          XNextEvent (Display, Raw);
@@ -457,8 +434,7 @@ package body Portal.Backend with SPARK_Mode => Off is
 
    procedure Reset_State is
    begin
-      Q_Head         := 0;
-      Q_Count        := 0;
+      Portal.Event_Queue.Reset (Pending);
       Keys_Down      := [others => False];
       Scancode_Map   := [others => Key_Unknown];
       Mods           := No_Modifiers;
@@ -496,14 +472,12 @@ package body Portal.Backend with SPARK_Mode => Off is
          Layout : XImage_Layout
            with Import, Address => Img;
       begin
-         Result :=
-           Layout.Depth = 24
-           and then Layout.Bits_Per_Pixel = 32
-           and then Layout.Byte_Order = 0
-           and then Layout.Bytes_Per_Line = 4
-           and then Layout.Red_Mask = 16#FF0000#
-           and then Layout.Green_Mask = 16#00FF00#
-           and then Layout.Blue_Mask = 16#0000FF#;
+         Result := Portal.Pixel_Format.Supported
+           (Integer (Layout.Depth), Integer (Layout.Bits_Per_Pixel),
+            Integer (Layout.Byte_Order), Integer (Layout.Bytes_Per_Line),
+            Portal.Pixel_Format.Mask (Layout.Red_Mask),
+            Portal.Pixel_Format.Mask (Layout.Green_Mask),
+            Portal.Pixel_Format.Mask (Layout.Blue_Mask));
       end;
 
       XFree (Img);
@@ -707,32 +681,17 @@ package body Portal.Backend with SPARK_Mode => Off is
       H : constant Natural := Natural (Height (Frame));
 
       Required : constant Long_Long_Integer :=
-        Long_Long_Integer (W) * Long_Long_Integer (H) * 4;
+        Portal.Pixel_Conversion.Required_Bytes (Width (Frame), Height (Frame));
 
       Img : XImage_Ptr;
-      I   : Natural := 0;
    begin
-      if Required not in 1 .. Long_Long_Integer (Natural'Last) then
+      if not Portal.Pixel_Conversion.Valid_Byte_Count (Required) then
          return;
       end if;
 
       Ensure_Presentation_Data (Positive (Required));
 
-      --  Convert RGBA to native BGRX.
-      for Y in 0 .. Frame.Height loop
-         for X in 0 .. Frame.Width loop
-            declare
-               C : constant Color := Frame.Data (Y, X);
-            begin
-               Presentation_Data (I)     := Byte (C.B);
-               Presentation_Data (I + 1) := Byte (C.G);
-               Presentation_Data (I + 2) := Byte (C.R);
-               Presentation_Data (I + 3) := 0;
-
-               I := I + 4;
-            end;
-         end loop;
-      end loop;
+      Portal.Pixel_Conversion.Convert (Frame, Presentation_Data.all);
 
       Img := XCreateImage
         (Display, Visual, unsigned (Depth), ZPixmap, 0,
@@ -764,8 +723,8 @@ package body Portal.Backend with SPARK_Mode => Off is
    procedure Poll (E : out Event) is
    begin
       Pump;
-      if Q_Count > 0 then
-         E := Dequeue;
+      if not Portal.Event_Queue.Is_Empty (Pending) then
+         Portal.Event_Queue.Pop (Pending, E);
       else
          E := No_Event;
       end if;

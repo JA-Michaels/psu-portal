@@ -3,6 +3,7 @@
 --  CI and tests build against this port. It is also the template for
 --  a new port: copy it, replace the bodies.
 
+with Portal.Event_Queue;
 with Ada.Real_Time;
 
 package body Portal.Backend with SPARK_Mode => Off is
@@ -17,9 +18,7 @@ package body Portal.Backend with SPARK_Mode => Off is
    --  Poll returns Quit exactly once, on the Nth call, so that "loop
    --  until Quit" showcases finish under CI.
 
-   Max_Queue : constant := 256;
-   Queue     : array (1 .. Max_Queue) of Event;
-   Q_Head, Q_Count : Natural := 0;
+   Pending : Portal.Event_Queue.Queue;
 
    Clipboard      : String (1 .. Max_Clipboard);
    Clipboard_Last : Natural := 0;
@@ -38,8 +37,7 @@ package body Portal.Backend with SPARK_Mode => Off is
    procedure Finalize is
    begin
       Open           := [others => False];
-      Q_Head         := 0;
-      Q_Count        := 0;
+      Portal.Event_Queue.Reset (Pending);
       Polls          := 0;
       Clipboard_Last := 0;
       Initialized    := False;
@@ -97,10 +95,8 @@ package body Portal.Backend with SPARK_Mode => Off is
 
    procedure Poll (E : out Event) is
    begin
-      if Q_Count > 0 then
-         E := Queue (Q_Head + 1);
-         Q_Head := (Q_Head + 1) mod Max_Queue;
-         Q_Count := Q_Count - 1;
+      if not Portal.Event_Queue.Is_Empty (Pending) then
+         Portal.Event_Queue.Pop (Pending, E);
          return;
       end if;
       Polls := Polls + 1;
@@ -121,10 +117,7 @@ package body Portal.Backend with SPARK_Mode => Off is
 
    procedure Push (E : Event) is
    begin
-      if Q_Count < Max_Queue then
-         Queue ((Q_Head + Q_Count) mod Max_Queue + 1) := E;
-         Q_Count := Q_Count + 1;
-      end if;
+      Portal.Event_Queue.Push (Pending, E);
    end Push;
 
    function Is_Key_Down (K : Key) return Boolean is (False);
