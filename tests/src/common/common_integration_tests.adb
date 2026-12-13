@@ -153,6 +153,10 @@ package body Common_Integration_Tests is
       AUnit.Assertions.Assert
         (Current_Modifiers = No_Modifiers,
          "Stale modifier state");
+      for Id in Valid_Gamepad_Id loop
+         AUnit.Assertions.Assert
+           (not Gamepad (Id).Connected, "Disconnected gamepad fallback");
+      end loop;
 
       --  Verify that the local clipboard has been reset.
       Get_Clipboard (S, L);
@@ -522,6 +526,7 @@ package body Common_Integration_Tests is
       OK : Boolean;
       T1, T2, T3 : Ticks;
    begin
+      AUnit.Assertions.Assert (Now = 0, "Clock before initialization");
       Initialize (OK);
 
       AUnit.Assertions.Assert
@@ -601,6 +606,10 @@ package body Common_Integration_Tests is
       Wait (E, 0);
       AUnit.Assertions.Assert
         (E.Kind = Quit and then E.Time = 456, "Zero wait lost queued event");
+      Push ((Kind => Quit, Time => 456, Window => No_Window));
+      Poll (E);
+      AUnit.Assertions.Assert
+        (E.Kind = Quit and then E.Time = 456, "Poll differs from zero wait");
       Finalize;
    exception
       when others =>

@@ -3,7 +3,7 @@ with AUnit.Test_Cases;
 with Bedrock.Screen; use Bedrock.Screen;
 with Portal.Backend; use Portal.Backend;
 with Portal.Input; use Portal.Input;
-with Portal.Keymap;
+with Additional_X11_Tests;
 with Ada.Environment_Variables;
 with GNAT.OS_Lib;
 with Ada.Real_Time;
@@ -11,9 +11,6 @@ with Ada.Real_Time;
 package body Port_Tests is
 
    procedure Run_X11_Command (Command : String);
-
-   procedure Test_Physical_Keymap
-     (T : in out AUnit.Test_Cases.Test_Case'Class);
 
    procedure Test_X11_Event_Handling
      (T : in out AUnit.Test_Cases.Test_Case'Class);
@@ -49,78 +46,6 @@ package body Port_Tests is
       AUnit.Assertions.Assert
         (Status = 0, "Native command failed: " & Command);
    end Run_X11_Command;
-
-   procedure Test_Physical_Keymap
-     (T : in out AUnit.Test_Cases.Test_Case'Class)
-   is
-      pragma Unreferenced (T);
-      use Portal.Keymap;
-   begin
-      --  Physical letter positions.
-      AUnit.Assertions.Assert
-        (Key_From_Name ("AD02") = Key_W, "Physical W");
-
-      AUnit.Assertions.Assert
-        (Key_From_Name ("AC02") = Key_S, "Physical S");
-
-      AUnit.Assertions.Assert
-        (Key_From_Name ("AD08") = Key_I, "Physical I");
-
-      AUnit.Assertions.Assert
-        (Key_From_Name ("AC08") = Key_K, "Physical K");
-
-      --  Left and right modifiers.
-      AUnit.Assertions.Assert
-        (Key_From_Name ("LFSH") = Key_Left_Shift,
-         "Left Shift");
-
-      AUnit.Assertions.Assert
-        (Key_From_Name ("RTSH") = Key_Right_Shift,
-         "Right Shift");
-
-      AUnit.Assertions.Assert
-        (Key_From_Name ("LCTL") = Key_Left_Ctrl,
-         "Left Ctrl");
-
-      AUnit.Assertions.Assert
-        (Key_From_Name ("RCTL") = Key_Right_Ctrl,
-         "Right Ctrl");
-
-      AUnit.Assertions.Assert
-        (Key_From_Name ("LALT") = Key_Left_Alt,
-         "Left Alt");
-
-      AUnit.Assertions.Assert
-        (Key_From_Name ("RALT") = Key_Right_Alt,
-         "Right Alt");
-
-      --  Special and function keys.
-      AUnit.Assertions.Assert
-        (Key_From_Name ("ESC ") = Key_Escape,
-         "Escape");
-
-      AUnit.Assertions.Assert
-        (Key_From_Name ("FK02") = Key_F2,
-         "F2");
-
-      AUnit.Assertions.Assert
-        (Key_From_Name ("RTRN") = Key_Return,
-         "Return");
-
-      AUnit.Assertions.Assert
-        (Key_From_Name ("KPEN") = Key_KP_Enter,
-         "Keypad Enter");
-
-      --  Native names may contain null padding.
-      AUnit.Assertions.Assert
-        (Key_From_Name ("ESC" & ASCII.NUL) = Key_Escape,
-         "Null-padded key name");
-
-      --  Unsupported key.
-      AUnit.Assertions.Assert
-        (Key_From_Name ("ZZZZ") = Key_Unknown,
-         "Unknown physical key");
-   end Test_Physical_Keymap;
 
    procedure Test_X11_Event_Handling
      (T : in out AUnit.Test_Cases.Test_Case'Class)
@@ -516,6 +441,8 @@ package body Port_Tests is
          "$(xdotool search --name '^PAL Mouse Test$') 150 120");
 
       Expect_Move (150, 120, 0, 0);
+      AUnit.Assertions.Assert
+        (Mouse_Position (W) = (150, 120), "Current pointer position");
 
       Finalize;
 
@@ -804,11 +731,6 @@ package body Port_Tests is
          return;
       end if;
 
-      if Selection = "all" or else Selection = "unit" then
-         AUnit.Test_Cases.Registration.Register_Routine
-           (T, Test_Physical_Keymap'Access, "UT-X11: Physical Keymap");
-      end if;
-
       if (Selection = "all" or else Selection = "integration")
         and then Ada.Environment_Variables.Value
           ("PORTAL_TEST_X11_INPUT", "") = "1"
@@ -823,6 +745,7 @@ package body Port_Tests is
            (T, Test_X11_Delayed_Event'Access, "IT-X11: Delayed Event");
          AUnit.Test_Cases.Registration.Register_Routine
            (T, Test_X11_Window_Close'Access, "IT-X11: Window Close");
+         Additional_X11_Tests.Register (T);
       end if;
    end Register;
 

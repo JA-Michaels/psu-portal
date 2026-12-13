@@ -83,6 +83,8 @@ jobs:
             xauth \
             xdotool \
             x11-xkb-utils \
+            x11-xserver-utils \
+            libxfixes3 \
             xkb-data
 
       - name: Build library
@@ -104,11 +106,13 @@ jobs:
           PORTAL_TEST_SUITE: integration
           PORTAL_TEST_X11_INPUT: "1"
           PORTAL_TEST_X11_LAYOUT: us
+          PORTAL_TEST_X11_SCALE: '150'
         run: |
-          timeout 60s xvfb-run -a \
+          timeout 120s xvfb-run -a \
             -s "-screen 0 1280x1024x24 -noreset" \
             sh -ec '
               setxkbmap -layout us
+              printf "Xft.dpi: 144\n" | xrdb -retain -merge
               xdotool version
               if command -v xmodmap >/dev/null; then
                 xmodmap -pm
@@ -123,10 +127,11 @@ jobs:
           PORTAL_TEST_SUITE: integration
           PORTAL_TEST_X11_INPUT: "1"
           PORTAL_TEST_X11_LAYOUT: fr
+          PORTAL_TEST_X11_SCALE: '150'
         run: |
-          timeout 60s xvfb-run -a \
+          timeout 120s xvfb-run -a \
             -s "-screen 0 1280x1024x24 -noreset" \
-            sh -ec 'setxkbmap -layout fr && ./bin/test_runner'
+            sh -ec 'setxkbmap -layout fr && printf "Xft.dpi: 144\n" | xrdb -retain -merge && ./bin/test_runner'
 
       - name: Unsupported pixel format
         working-directory: tests

@@ -1,3 +1,4 @@
+with Additional_Integration_Tests;
 with Ada.Environment_Variables;
 with Common_Unit_Tests;
 with Common_Integration_Tests;
@@ -22,6 +23,7 @@ package body Base_Tests is
 
       if Selection = "all" or else Selection = "integration" then
          Common_Integration_Tests.Register (T);
+         Additional_Integration_Tests.Register (T);
       end if;
 
       Port_Tests.Register (T, Selection);
