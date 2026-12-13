@@ -5,6 +5,9 @@
 --  clipboard through selections, DPI from Xft.dpi, gamepads via
 --  evdev (X11 has none).
 
+with Portal.Desktop_Input;
+with Portal.Dpi_Math;
+with Portal.Local_Clipboard;
 with Portal.Pixel_Format;
 with Portal.Pixel_Conversion;
 with Portal.Input_Math;
@@ -58,8 +61,7 @@ package body Portal.Backend with SPARK_Mode => Off is
    Buttons   : Button_State := [others => False];
    Text_Enabled : array (Valid_Window_Id) of Boolean := [others => False];
 
-   Clipboard      : String (1 .. Max_Clipboard);
-   Clipboard_Last : Natural := 0;
+   Clipboard : Portal.Local_Clipboard.Storage (Max_Clipboard);
 
    subtype Byte_Array is Portal.Pixel_Conversion.Byte_Array;
    type Byte_Array_Access is access Byte_Array;
@@ -181,11 +183,8 @@ package body Portal.Backend with SPARK_Mode => Off is
    end Build_Scancode_Map;
 
    function State_To_Mods (State : unsigned) return Modifiers is
-     ((Shift     => (State and 1) /= 0,
-       Caps_Lock => (State and 2) /= 0,
-       Ctrl      => (State and 4) /= 0,
-       Alt       => (State and 8) /= 0,
-       Super     => (State and 64) /= 0));
+     (Portal.Desktop_Input.X11_Modifiers
+        (Portal.Desktop_Input.X11_Mask (State)));
 
    ---------------------------------------------------------------------
    --  Translate one XEvent into zero or more Portal events
@@ -279,21 +278,22 @@ package body Portal.Backend with SPARK_Mode => Off is
                      if Down then
                         Enqueue ((Kind => Mouse_Wheel, Time => T, Window => W,
                                   Wheel_X => 0,
-                                  Wheel_Y => (if BE.Button = 4 then 1 else -1),
+                                  Wheel_Y => Portal.Desktop_Input.X11_Wheel_Y
+                                     (Portal.Desktop_Input.X11_Mask (BE.Button)),
                                   Wheel_At => P));
                      end if;
                   when 6 | 7 =>
                      if Down then
                         Enqueue ((Kind => Mouse_Wheel, Time => T, Window => W,
-                                  Wheel_X => (if BE.Button = 6 then -1 else 1),
+                                  Wheel_X => Portal.Desktop_Input.X11_Wheel_X
+                                     (Portal.Desktop_Input.X11_Mask (BE.Button)),
                                   Wheel_Y => 0, Wheel_At => P));
                      end if;
                   when others =>
                      declare
                         B : constant Mouse_Button :=
-                          (case BE.Button is
-                             when 1 => Left, when 2 => Middle, when 3 => Right,
-                             when 8 => Back, when 9 => Forward, when others => Left);
+                          Portal.Desktop_Input.X11_Button
+                             (Portal.Desktop_Input.X11_Mask (BE.Button));
                      begin
                         Buttons (B) := Down;
                         if Down then
@@ -412,9 +412,7 @@ package body Portal.Backend with SPARK_Mode => Off is
                  Long_Float'Value (Value (Resource));
             begin
                --  Reject invalid or unreasonable DPI values.
-               if Dpi >= 48.0 and then Dpi <= 768.0 then
-                  Result := Positive (Dpi * 100.0 / 96.0);
-               end if;
+               Result := Portal.Dpi_Math.X11_Scale (Dpi);
             end;
          exception
             when Constraint_Error =>
@@ -440,7 +438,7 @@ package body Portal.Backend with SPARK_Mode => Off is
       Mods           := No_Modifiers;
       Buttons        := [others => False];
       Text_Enabled   := [others => False];
-      Clipboard_Last := 0;
+      Portal.Local_Clipboard.Reset (Clipboard);
    end Reset_State;
 
    procedure Ensure_Presentation_Data (Required : Positive) is
@@ -902,17 +900,14 @@ package body Portal.Backend with SPARK_Mode => Off is
    end Set_Cursor_Visible;
 
    procedure Get_Clipboard (Text : out String; Last : out Natural) is
-      N : constant Natural := Natural'Min (Text'Length, Clipboard_Last);
    begin
-      Text (Text'First .. Text'First + N - 1) := Clipboard (1 .. N);
-      Last := Text'First + N - 1;
+      Portal.Local_Clipboard.Read (Clipboard, Text, Last);
    end Get_Clipboard;
    --  Milestone: real CLIPBOARD selection (XConvertSelection).
 
    procedure Set_Clipboard (Text : String) is
    begin
-      Clipboard (1 .. Text'Length) := Text;
-      Clipboard_Last := Text'Length;
+      Portal.Local_Clipboard.Put (Clipboard, Text);
    end Set_Clipboard;
 
    ---------------------------------------------------------------------

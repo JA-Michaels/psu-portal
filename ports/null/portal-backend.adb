@@ -3,6 +3,7 @@
 --  CI and tests build against this port. It is also the template for
 --  a new port: copy it, replace the bodies.
 
+with Portal.Local_Clipboard;
 with Portal.Event_Queue;
 with Ada.Real_Time;
 
@@ -20,8 +21,7 @@ package body Portal.Backend with SPARK_Mode => Off is
 
    Pending : Portal.Event_Queue.Queue;
 
-   Clipboard      : String (1 .. Max_Clipboard);
-   Clipboard_Last : Natural := 0;
+   Clipboard : Portal.Local_Clipboard.Storage (Max_Clipboard);
 
    function Is_Initialized return Boolean is (Initialized);
    function Is_Open (W : Window_Id) return Boolean is
@@ -39,7 +39,7 @@ package body Portal.Backend with SPARK_Mode => Off is
       Open           := [others => False];
       Portal.Event_Queue.Reset (Pending);
       Polls          := 0;
-      Clipboard_Last := 0;
+      Portal.Local_Clipboard.Reset (Clipboard);
       Initialized    := False;
    end Finalize;
 
@@ -132,16 +132,13 @@ package body Portal.Backend with SPARK_Mode => Off is
    procedure Set_Cursor_Visible (Visible : Boolean) is null;
 
    procedure Get_Clipboard (Text : out String; Last : out Natural) is
-      N : constant Natural := Natural'Min (Text'Length, Clipboard_Last);
    begin
-      Text (Text'First .. Text'First + N - 1) := Clipboard (1 .. N);
-      Last := Text'First + N - 1;
+      Portal.Local_Clipboard.Read (Clipboard, Text, Last);
    end Get_Clipboard;
 
    procedure Set_Clipboard (Text : String) is
    begin
-      Clipboard (1 .. Text'Length) := Text;
-      Clipboard_Last := Text'Length;
+      Portal.Local_Clipboard.Put (Clipboard, Text);
    end Set_Clipboard;
 
    function Now return Ticks is

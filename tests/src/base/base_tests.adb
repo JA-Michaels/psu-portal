@@ -1,3 +1,4 @@
+with Remaining_Component_Tests;
 with Core_Component_Tests;
 with Additional_Integration_Tests;
 with Ada.Environment_Variables;
@@ -21,6 +22,7 @@ package body Base_Tests is
       if Selection = "all" or else Selection = "unit" then
          Common_Unit_Tests.Register (T);
          Core_Component_Tests.Register (T);
+         Remaining_Component_Tests.Register (T);
       end if;
 
       if Selection = "all" or else Selection = "integration" then

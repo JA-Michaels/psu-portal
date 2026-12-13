@@ -8,6 +8,9 @@
 --  (OpenClipboard/GetClipboardData), WM_UNICHAR / surrogate pairs for
 --  text, per-monitor DPI awareness manifest.
 
+with Portal.Desktop_Input;
+with Portal.Dpi_Math;
+with Portal.Local_Clipboard;
 with Portal.Pixel_Conversion;
 with Portal.Input_Math;
 with Portal.Event_Queue;
@@ -39,13 +42,12 @@ package body Portal.Backend with SPARK_Mode => Off is
 
    Pending : Portal.Event_Queue.Queue;
 
-   Keys_Down : array (Key) of Boolean := [others => False];
+   Keys_Down : Portal.Desktop_Input.Key_State := [others => False];
    Buttons   : Button_State := [others => False];
    Text_Enabled : array (Valid_Window_Id) of Boolean := [others => False];
    Cursor_Visible : Boolean := True;
 
-   Clipboard      : String (1 .. Max_Clipboard);
-   Clipboard_Last : Natural := 0;
+   Clipboard : Portal.Local_Clipboard.Storage (Max_Clipboard);
 
    subtype Byte_Array is Portal.Pixel_Conversion.Byte_Array;
    type Byte_Array_Access is access Byte_Array;
@@ -66,7 +68,6 @@ package body Portal.Backend with SPARK_Mode => Off is
 
    procedure Enqueue (E : Event);
    function Id_Of (H : HWND) return Window_Id;
-   function To_Key (VK : WPARAM) return Key;
    function To_Physical_Key (VK : WPARAM; L : LPARAM) return Key;
    function Current_Mods return Modifiers;
    function Wnd_Proc (H : HWND; Msg : UINT; W : WPARAM; L : LPARAM) return LRESULT
@@ -101,208 +102,23 @@ package body Portal.Backend with SPARK_Mode => Off is
    --  Virtual key -> Key (winuser.h VK_* values)
    ---------------------------------------------------------------------
 
-   function To_Key (VK : WPARAM) return Key is
-   begin
-      case VK is
-         when 16#41# .. 16#5A# => return Key'Val (Key'Pos (Key_A) + Natural (VK - 16#41#));
-         when 16#30# .. 16#39# => return Key'Val (Key'Pos (Key_0) + Natural (VK - 16#30#));
-         when 16#0D# => return Key_Return;
-         when 16#1B# => return Key_Escape;
-         when 16#08# => return Key_Backspace;
-         when 16#09# => return Key_Tab;
-         when 16#20# => return Key_Space;
-         when 16#2D# => return Key_Insert;
-         when 16#2E# => return Key_Delete;
-         when 16#24# => return Key_Home;
-         when 16#23# => return Key_End;
-         when 16#21# => return Key_Page_Up;
-         when 16#22# => return Key_Page_Down;
-         when 16#25# => return Key_Left;
-         when 16#27# => return Key_Right;
-         when 16#26# => return Key_Up;
-         when 16#28# => return Key_Down;
-         when 16#70# .. 16#7B# => return Key'Val (Key'Pos (Key_F1) + Natural (VK - 16#70#));
-         when 16#A0# => return Key_Left_Shift;
-         when 16#A1# => return Key_Right_Shift;
-         when 16#A2# => return Key_Left_Ctrl;
-         when 16#A3# => return Key_Right_Ctrl;
-         when 16#A4# => return Key_Left_Alt;
-         when 16#A5# => return Key_Right_Alt;
-         when 16#5B# => return Key_Left_Super;
-         when 16#5C# => return Key_Right_Super;
-         when 16#14# => return Key_Caps_Lock;
-         when 16#60# .. 16#69# => return Key'Val (Key'Pos (Key_KP_0) + Natural (VK - 16#60#));
-         when others => return Key_Unknown;
-      end case;
-   end To_Key;
-
    function To_Physical_Key
-     (VK : WPARAM; L : LPARAM) return Key
-   is
-      Scan : constant Natural :=
-        Natural ((L / 16#10000#) and 16#FF#);
-
-      Extended : constant Boolean :=
-        (L and 16#01000000#) /= 0;
-
-      Code : constant Natural :=
-        (if Extended then Scan + 256 else Scan);
-   begin
-      --  Pause and Print Screen have special scan sequences.
-      if VK = 16#13# then
-         return Key_Pause;
-      elsif VK = 16#2C# then
-         return Key_Print_Screen;
-      end if;
-
-      --  Fall back when no physical scancode is available.
-      if Scan = 0 then
-         return To_Key (VK);
-      end if;
-
-      case Code is
-
-         --  Top letter row.
-         when 16#10# => return Key_Q;
-         when 16#11# => return Key_W;
-         when 16#12# => return Key_E;
-         when 16#13# => return Key_R;
-         when 16#14# => return Key_T;
-         when 16#15# => return Key_Y;
-         when 16#16# => return Key_U;
-         when 16#17# => return Key_I;
-         when 16#18# => return Key_O;
-         when 16#19# => return Key_P;
-
-         --  Home letter row.
-         when 16#1E# => return Key_A;
-         when 16#1F# => return Key_S;
-         when 16#20# => return Key_D;
-         when 16#21# => return Key_F;
-         when 16#22# => return Key_G;
-         when 16#23# => return Key_H;
-         when 16#24# => return Key_J;
-         when 16#25# => return Key_K;
-         when 16#26# => return Key_L;
-
-         --  Bottom letter row.
-         when 16#2C# => return Key_Z;
-         when 16#2D# => return Key_X;
-         when 16#2E# => return Key_C;
-         when 16#2F# => return Key_V;
-         when 16#30# => return Key_B;
-         when 16#31# => return Key_N;
-         when 16#32# => return Key_M;
-
-         --  Number row.
-         when 16#02# => return Key_1;
-         when 16#03# => return Key_2;
-         when 16#04# => return Key_3;
-         when 16#05# => return Key_4;
-         when 16#06# => return Key_5;
-         when 16#07# => return Key_6;
-         when 16#08# => return Key_7;
-         when 16#09# => return Key_8;
-         when 16#0A# => return Key_9;
-         when 16#0B# => return Key_0;
-
-         --  Punctuation.
-         when 16#0C# => return Key_Minus;
-         when 16#0D# => return Key_Equals;
-         when 16#1A# => return Key_Left_Bracket;
-         when 16#1B# => return Key_Right_Bracket;
-         when 16#2B# => return Key_Backslash;
-         when 16#27# => return Key_Semicolon;
-         when 16#28# => return Key_Apostrophe;
-         when 16#29# => return Key_Grave;
-         when 16#33# => return Key_Comma;
-         when 16#34# => return Key_Period;
-         when 16#35# => return Key_Slash;
-
-         --  Common special keys.
-         when 16#01# => return Key_Escape;
-         when 16#0E# => return Key_Backspace;
-         when 16#0F# => return Key_Tab;
-         when 16#1C# => return Key_Return;
-         when 16#39# => return Key_Space;
-         when 16#3A# => return Key_Caps_Lock;
-         when 16#46# => return Key_Scroll_Lock;
-
-         --  Function keys.
-         when 16#3B# .. 16#44# =>
-            return Key'Val
-              (Key'Pos (Key_F1) + Code - 16#3B#);
-
-         when 16#57# => return Key_F11;
-         when 16#58# => return Key_F12;
-
-         --  Modifiers.
-         when 16#2A#  => return Key_Left_Shift;
-         when 16#36#  => return Key_Right_Shift;
-         when 16#1D#  => return Key_Left_Ctrl;
-         when 16#11D# => return Key_Right_Ctrl;
-         when 16#38#  => return Key_Left_Alt;
-         when 16#138# => return Key_Right_Alt;
-         when 16#15B# => return Key_Left_Super;
-         when 16#15C# => return Key_Right_Super;
-         when 16#15D# => return Key_Menu;
-
-         --  Extended navigation keys.
-         when 16#147# => return Key_Home;
-         when 16#148# => return Key_Up;
-         when 16#149# => return Key_Page_Up;
-         when 16#14B# => return Key_Left;
-         when 16#14D# => return Key_Right;
-         when 16#14F# => return Key_End;
-         when 16#150# => return Key_Down;
-         when 16#151# => return Key_Page_Down;
-         when 16#152# => return Key_Insert;
-         when 16#153# => return Key_Delete;
-
-         --  Numeric keypad.
-         when 16#52# => return Key_KP_0;
-         when 16#4F# => return Key_KP_1;
-         when 16#50# => return Key_KP_2;
-         when 16#51# => return Key_KP_3;
-         when 16#4B# => return Key_KP_4;
-         when 16#4C# => return Key_KP_5;
-         when 16#4D# => return Key_KP_6;
-         when 16#47# => return Key_KP_7;
-         when 16#48# => return Key_KP_8;
-         when 16#49# => return Key_KP_9;
-
-         when 16#135# => return Key_KP_Divide;
-         when 16#37#  => return Key_KP_Multiply;
-         when 16#4A#  => return Key_KP_Minus;
-         when 16#4E#  => return Key_KP_Plus;
-         when 16#11C# => return Key_KP_Enter;
-         when 16#53#  => return Key_KP_Period;
-
-         --  Additional special keys.
-         when 16#137# => return Key_Print_Screen;
-
-         when others => return Key_Unknown;
-
-      end case;
-   end To_Physical_Key;
+     (VK : WPARAM; L : LPARAM) return Key is
+     (Portal.Desktop_Input.To_Physical_Key
+        (Portal.Desktop_Input.Native_Word (VK),
+         Portal.Desktop_Input.Native_Word (L)));
 
    function Current_Mods return Modifiers is
-     ((Shift => Keys_Down (Key_Left_Shift) or Keys_Down (Key_Right_Shift),
-       Ctrl  => Keys_Down (Key_Left_Ctrl)  or Keys_Down (Key_Right_Ctrl),
-       Alt   => Keys_Down (Key_Left_Alt)   or Keys_Down (Key_Right_Alt),
-       Super => Keys_Down (Key_Left_Super) or Keys_Down (Key_Right_Super),
-       Caps_Lock => Keys_Down (Key_Caps_Lock)));
+     (Portal.Desktop_Input.Win32_Modifiers (Keys_Down));
 
    ---------------------------------------------------------------------
    --  WndProc
    ---------------------------------------------------------------------
 
-   function To_I16 (U : Unsigned_16) return Integer_16 is
-     (if U >= 16#8000# then Integer_16 (Integer (U) - 65536) else Integer_16 (U));
    function Lo (L : LPARAM) return Pixels is
-     (Pixels (To_I16 (Unsigned_16 (L and 16#FFFF#))));
+     (Portal.Desktop_Input.Lo (Portal.Desktop_Input.Native_Word (L)));
    function Hi (L : LPARAM) return Pixels is
-     (Pixels (To_I16 (Unsigned_16 ((L / 16#10000#) and 16#FFFF#))));
+     (Portal.Desktop_Input.Hi (Portal.Desktop_Input.Native_Word (L)));
 
    procedure Apply_Cursor (Window : Window_Id) is
       C : HCURSOR := System.Null_Address;
@@ -536,12 +352,9 @@ package body Portal.Backend with SPARK_Mode => Off is
                    | WM_MBUTTONDOWN | WM_XBUTTONDOWN;
 
                B : constant Mouse_Button :=
-                 (case Msg is
-                    when WM_LBUTTONDOWN | WM_LBUTTONUP => Left,
-                    when WM_RBUTTONDOWN | WM_RBUTTONUP => Right,
-                    when WM_MBUTTONDOWN | WM_MBUTTONUP => Middle,
-                    when others =>
-                       (if (W / 16#10000#) = 1 then Back else Forward));
+                 Portal.Desktop_Input.Win32_Button
+                    (Portal.Desktop_Input.Native_Word (Msg),
+                     Portal.Desktop_Input.Native_Word (W));
 
                P : constant Point := (Lo (L), Hi (L));
             begin
@@ -560,17 +373,12 @@ package body Portal.Backend with SPARK_Mode => Off is
             return 0;
 
          when WM_MOUSEWHEEL =>
-            declare
-               Delta_Raw : constant Integer_16 :=
-                 To_I16
-                   (Unsigned_16 ((W / 16#10000#) and 16#FFFF#));
-            begin
-               Enqueue
-                 ((Kind => Mouse_Wheel, Time => T, Window => Id,
-                   Wheel_X => 0,
-                   Wheel_Y => Pixels (Integer (Delta_Raw) / 120),
-                   Wheel_At => (Lo (L), Hi (L))));
-            end;
+            Enqueue
+              ((Kind => Mouse_Wheel, Time => T, Window => Id,
+                Wheel_X => 0,
+                Wheel_Y => Portal.Desktop_Input.Win32_Wheel
+                  (Portal.Desktop_Input.Native_Word (W)),
+                Wheel_At => (Lo (L), Hi (L))));
             return 0;
 
          when WM_SETCURSOR =>
@@ -617,7 +425,7 @@ package body Portal.Backend with SPARK_Mode => Off is
       Keys_Down      := [others => False];
       Buttons        := [others => False];
       Text_Enabled   := [others => False];
-      Clipboard_Last := 0;
+      Portal.Local_Clipboard.Reset (Clipboard);
       Cursor_Visible := True;
    end Reset_State;
 
@@ -795,11 +603,7 @@ package body Portal.Backend with SPARK_Mode => Off is
       Dpi : constant UINT :=
         GetDpiForWindow (Slots (Window).Handle);
    begin
-      if Dpi = 0 then
-         return 100;
-      end if;
-
-      return Positive'Max (1, Positive (Dpi) * 100 / 96);
+      return Portal.Dpi_Math.Win32_Scale (Portal.Dpi_Math.Native_Dpi (Dpi));
    end Scale;
 
    ---------------------------------------------------------------------
@@ -936,16 +740,13 @@ package body Portal.Backend with SPARK_Mode => Off is
    end Set_Cursor_Visible;
 
    procedure Get_Clipboard (Text : out String; Last : out Natural) is
-      N : constant Natural := Natural'Min (Text'Length, Clipboard_Last);
    begin
-      Text (Text'First .. Text'First + N - 1) := Clipboard (1 .. N);
-      Last := Text'First + N - 1;
+      Portal.Local_Clipboard.Read (Clipboard, Text, Last);
    end Get_Clipboard;
 
    procedure Set_Clipboard (Text : String) is
    begin
-      Clipboard (1 .. Text'Length) := Text;
-      Clipboard_Last := Text'Length;
+      Portal.Local_Clipboard.Put (Clipboard, Text);
    end Set_Clipboard;
 
    function Now return Ticks is
